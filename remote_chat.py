@@ -56,7 +56,7 @@ import videos
 import workspace
 
 APP_NAME = "Agents Workbench"
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 DATA = Path.home() / "Library" / "Application Support" / "oMLX Remote Chat"   # the app's first name: existing data stays put
@@ -416,6 +416,21 @@ class Handler(BaseHTTPRequestHandler):
                 if path == "/local/notebooks/clear" and method == "POST":    # passages and vectors
                     notebooks.clear_index(root, lang, req.get("name"))
                     return self.send_json({"ok": True})
+                if path == "/local/notebooks/unindex" and method == "POST":   # one source out of the index
+                    notebooks.unindex_source(root, lang, req.get("name"), req.get("source"))
+                    return self.send_json({"ok": True})
+                if path == "/local/notebooks/reindex" and method == "POST":   # and back in
+                    notebooks.reindex_source(root, lang, req.get("name"), req.get("source"))
+                    return self.send_json({"ok": True})
+                if path == "/local/notebooks/move" and method == "POST":   # one source to another notebook
+                    return self.send_json({"name": notebooks.move_source(root, lang, req.get("name"), req.get("source"),
+                                                                          req.get("to"))})
+                if path == "/local/notebooks/discard" and method == "POST":   # a half-made audiobook
+                    notebooks.discard_audiobook(root, lang, req.get("name"), req.get("source"))
+                    return self.send_json({"ok": True})
+                if path == "/local/notebooks/delaudio" and method == "POST":   # a finished audio, to the Trash
+                    notebooks.delete_audio(root, lang, req.get("name"), req.get("file"))
+                    return self.send_json({"ok": True})
                 if path == "/local/notebooks/resume" and method == "POST":   # when the app opens
                     notebooks.resume_audiobooks(root, lang)
                     return self.send_json({"ok": True})
@@ -487,6 +502,16 @@ class Handler(BaseHTTPRequestHandler):
                 if len(parts) == 3 and method == "POST":
                     req = self.json_body()
                     tts.make_voices(req.get("description"), min(int(req.get("n") or 4), 8))
+                if len(parts) == 5 and parts[4] == "delete" and method == "POST":   # to the Trash
+                    req = self.json_body()
+                    try:
+                        used = notebooks.voice_user(req.get("root"), req.get("lang") or "en", f"qwen:{parts[3]}")
+                        if used:
+                            raise ValueError(f"the notebook '{used}' reads with this voice (or has an audiobook halfway "
+                                             "with it): choose another voice there first")
+                        tts.delete_voice(parts[3])
+                    except ValueError as e:
+                        return self.send_json({"error": {"message": str(e)}}, 400)
                 if len(parts) == 5 and parts[4] == "choose" and method == "POST":
                     try:
                         tts.choose(parts[3])

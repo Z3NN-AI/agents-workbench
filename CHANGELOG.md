@@ -4,6 +4,18 @@ All notable changes to this project are listed here. Versions follow [semantic v
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-13
+
+### Changed
+- **Notebooks, clearer**: the notebooks are folded, each showing what it holds, and the window explains once, at the top, that each notebook is separate and has three parts: "Books and documents" (each notebook is separate, nothing mixes with another one), "Ask the model" (what the index is, and that deleting it does not touch the books) and "Make an audiobook". Every delete says what goes and what is not touched, and the bin on each book's line, which sent the book to the Trash, is gone: a book's actions are inside it when you unfold it.
+- "Make audiobook" no longer has a book chosen by itself (an audiobook already made was started again by mistake), and asks before making again one you already have.
+
+### Added
+- One book out of the index (its passages and vectors), keeping the file; it is not indexed again until "Index again". The whole notebook's index, or one book's, cannot be deleted while an audiobook of it is halfway, because it reads the book from the index.
+- Move a book to another notebook (made if it does not exist), with its index and its audiobooks.
+- "Discard" a half-made audiobook: only that audio goes, never the book or a finished audiobook. Finished audio files can be moved to the Trash one by one.
+- Settings › Voice: designed voices can be moved to the Trash, except the one in use and any voice a notebook reads with.
+
 ## [1.6.0] - 2026-12-13
 
 ### Added
@@ -139,7 +151,8 @@ All notable changes to this project are listed here. Versions follow [semantic v
 
 First public release.
 
-[Unreleased]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.5.1...v1.6.0
 [1.5.1]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.4.0...v1.5.0

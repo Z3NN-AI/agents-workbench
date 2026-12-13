@@ -159,7 +159,8 @@ def listing(root, lang):
         for f in _sources(nb):
             m = meta.get(f.name) or {}
             fresh = m.get("mtime") == f.stat().st_mtime and m.get("size") == f.stat().st_size
-            srcs.append({"name": f.name, "indexed": fresh and not m.get("error"), "passages": m.get("passages", 0),
+            srcs.append({"name": f.name, "indexed": fresh and not m.get("error") and not m.get("skip"),
+                         "skipped": bool(m.get("skip")), "passages": m.get("passages", 0),
                          "summary": m.get("summary", ""), "error": m.get("error"), "words": m.get("words") or False,
                          "book": audiobooks.status(nb, f.name, m["key"]) if m.get("key") else None})
         audio = sorted((p.name for p in nb.iterdir() if p.suffix in (".m4a", ".wav") and ".part." not in p.name),
@@ -192,19 +193,100 @@ def remove_source(root, lang, name, source):
         raise ValueError(f"there is no source '{source}'")
     meta = _meta(nb)
     key = (meta.pop(f.name, None) or {}).get("key") or _key(f)
-    audiobooks.stop(nb, f.name)
+    audiobooks.discard(nb, f.name, key)   # a half-made audiobook of it (a finished one stays)
     for ext in (".jsonl", ".npy"):
         (nb / ".index" / f"{key}{ext}").unlink(missing_ok=True)
-    for part in (nb / ".index").glob(f"audiobook-{key}.*"):
-        part.unlink()
     _save_meta(nb, meta)
     workspace._trash(f)
+
+
+def _book_halfway(nb, key=None):
+    """An audiobook not finished reads its text from the index: the index cannot go while it is there."""
+    for st in (nb / ".index").glob(f"audiobook-{key or '*'}.json"):
+        raise ValueError("an audiobook of this notebook is halfway: finish it or discard it first, because it "
+                         "reads the book from the index")
+
+
+def unindex_source(root, lang, name, source):
+    """One source out of the index (its passages, vectors and summary): the file stays, and it is not indexed
+    again until the user asks."""
+    nb = _notebook(root, lang, name)
+    _busy(nb)
+    meta = _meta(nb)
+    m = meta.get(Path(str(source or "")).name)
+    if not m:
+        raise ValueError(f"'{source}' is not in the index")
+    _book_halfway(nb, m.get("key"))
+    for ext in (".jsonl", ".npy"):
+        (nb / ".index" / f"{m.get('key')}{ext}").unlink(missing_ok=True)
+    meta[Path(source).name] = {"key": m.get("key"), "mtime": m.get("mtime"), "size": m.get("size"), "skip": True}
+    _save_meta(nb, meta)
+
+
+def reindex_source(root, lang, name, source):
+    """A source taken out of the index goes back in."""
+    nb = _notebook(root, lang, name)
+    meta = _meta(nb)
+    meta.pop(Path(str(source or "")).name, None)
+    _save_meta(nb, meta)
+    (nb / ".index" / "paused").unlink(missing_ok=True)
+    index(nb, lang)
+
+
+def move_source(root, lang, name, source, to):
+    """A source to another notebook (made if it does not exist), with its index, its audiobook and any half-made one."""
+    nb = _notebook(root, lang, name)
+    _busy(nb)
+    f = nb / Path(str(source or "")).name
+    if not f.is_file():
+        raise ValueError(f"there is no source '{source}'")
+    dst = _notebook(root, lang, to, create=True)
+    _busy(dst)
+    if dst == nb:
+        raise ValueError("it is already in that notebook")
+    if (dst / f.name).exists():
+        raise ValueError(f"the notebook '{dst.name}' already has a file called '{f.name}'")
+    if (audiobooks.status(nb, f.name, "-") or {}).get("state") in ("running", "waiting"):
+        raise ValueError("its audiobook is being made: stop it first")
+    meta, meta2 = _meta(nb), _meta(dst)
+    m = meta.pop(f.name, None)
+    (dst / ".index").mkdir(exist_ok=True)
+    shutil.move(str(f), str(dst / f.name))
+    book = nb / f"{f.stem} (audiolibro).m4a"
+    if book.exists() and not (dst / book.name).exists():
+        shutil.move(str(book), str(dst / book.name))
+    if m:
+        for part in [*(nb / ".index").glob(f"{m.get('key')}.*"), *(nb / ".index").glob(f"audiobook-{m.get('key')}.*")]:
+            shutil.move(str(part), str(dst / ".index" / part.name))
+        meta2[f.name] = m
+        _save_meta(dst, meta2)
+    _save_meta(nb, meta)
+    return dst.name
+
+
+def discard_audiobook(root, lang, name, source):
+    """Only the half-made audio of a source: never the source, never a finished audiobook."""
+    nb = _notebook(root, lang, name)
+    m = _meta(nb).get(Path(str(source or "")).name) or {}
+    audiobooks.discard(nb, Path(str(source or "")).name, m.get("key"))
+
+
+def delete_audio(root, lang, name, file):
+    """A finished audio of the notebook (an audiobook or an audio overview, with its script) to the Trash."""
+    nb = _notebook(root, lang, name)
+    f = nb / Path(str(file or "")).name
+    if f.suffix.lower() not in (".m4a", ".wav") or not f.is_file():
+        raise ValueError(f"there is no audio '{file}'")
+    workspace._trash(f)
+    if f.with_suffix(".txt").is_file() and f.name.startswith(AUDIO):
+        workspace._trash(f.with_suffix(".txt"))
 
 
 def clear_index(root, lang, name):
     """Delete a notebook's passages, vectors and summaries (the sources stay); it is not indexed again by itself."""
     nb = _notebook(root, lang, name)
     _busy(nb)
+    _book_halfway(nb)
     idx = nb / ".index"
     for f in idx.glob("*"):
         if f.is_file() and f.name != "voice.txt" and not f.name.startswith("audiobook-"):
@@ -243,6 +325,21 @@ def audiobook(root, lang, name, source, voice_id=None, stop=False):
     if not voice_id:
         raise ValueError("choose a voice for the notebook first")
     audiobooks.start(nb, source, m, voice_id, lang)
+
+
+def voice_user(root, lang, voice_id):
+    """The notebook that reads with this voice or has a half-made audiobook in it, or None."""
+    base = _base(root, lang)
+    for nb in (p for p in base.iterdir() if p.is_dir()) if base.is_dir() else []:
+        if voice(nb) == voice_id:
+            return nb.name
+        for st in (nb / ".index").glob("audiobook-*.json"):
+            try:
+                if json.loads(st.read_text()).get("voice") == voice_id:
+                    return nb.name
+            except (OSError, ValueError):
+                pass
+    return None
 
 
 def resume_audiobooks(root, lang):
@@ -436,9 +533,10 @@ def _index_once(nb, lang, job):
         for ext in (".jsonl", ".npy"):
             (idx / f"{meta[gone].get('key', '')}{ext}").unlink(missing_ok=True)
         del meta[gone]
-    todo = [f for f in srcs if (meta.get(f.name) or {}).get("mtime") != f.stat().st_mtime
+    todo = [f for f in srcs if not (meta.get(f.name) or {}).get("skip") and (
+            (meta.get(f.name) or {}).get("mtime") != f.stat().st_mtime
             or meta[f.name].get("size") != f.stat().st_size or meta[f.name].get("error")
-            or (not meta[f.name].get("summary") and client)]
+            or (not meta[f.name].get("summary") and client))]   # not the ones taken out of the index
     job.update(total=len(todo), done=0)
     embedder = _embedder(client) if todo else None
     chat = _chat_model(client) if todo and client else None

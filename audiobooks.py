@@ -211,6 +211,17 @@ def start(nb, name, meta_entry, voice, lang):
     threading.Thread(target=_run, args=(nb, name, meta_entry, voice, lang, job), daemon=True).start()
 
 
+def discard(nb, name, key):
+    """The half-made audio of a book, gone (the book and any finished audiobook stay). A book being made stops
+    first, and its thread removes the files when it does."""
+    job = _jobs.get(f"{nb}/{name}")
+    if job and job["state"] in ("running", "waiting"):
+        job["stop"] = job["discard"] = True
+        return
+    for part in (nb / ".index").glob(f"audiobook-{key}.*"):
+        part.unlink()
+
+
 def stop(nb, name):
     job = _jobs.get(f"{nb}/{name}")
     if job:
@@ -290,6 +301,10 @@ def _work(nb, name, meta_entry, voice, lang, job):
     with open(pcm_path, "ab") as pcm:
         for i in range(st["done"], len(pieces)):
             if job["stop"]:
+                if job.get("discard"):
+                    st_path.unlink(missing_ok=True)
+                    pcm_path.unlink(missing_ok=True)
+                    return
                 st["resume"] = False
                 st_path.write_text(json.dumps(st, ensure_ascii=False))
                 return

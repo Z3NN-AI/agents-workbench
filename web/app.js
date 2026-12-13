@@ -2347,6 +2347,10 @@ async function openVoices() {
     const b = e.target.closest('button');
     if (!b) return;
     if (b.dataset.play) playVoice(+b.dataset.play);
+    if (b.dataset.vdel && confirm(t('voice.confirmDelete', { n: b.dataset.vdel }))) {
+      await local(`/tts/voices/${b.dataset.vdel}/delete`, { root: S.prefs.workspace, lang: document.documentElement.lang })
+        .then(() => loadVoices(), err => toast(err.message, 'err'));
+    }
     if (b.dataset.use) {
       await local(`/tts/voices/${b.dataset.use}/choose`, {}).catch(err => toast(err.message, 'err'));
       toast(t('voice.chosen'), 'ok'); loadVoices();
@@ -2375,7 +2379,8 @@ async function loadVoices(first) {
       <span class="dot ${n === d.chosen ? 'on' : ''}"></span><span class="t">${t('voice.n', { n })}</span>
       ${n === d.chosen ? `<span class="badge">${t('voice.inUse')}</span>` : ''}</div>
       <div class="job-actions"><button class="btn btn-small" data-play="${n}">${icon(VOICE.playing === n ? 'square' : 'play')} ${t(VOICE.playing === n ? 'msg.stopListening' : 'voice.play')}</button>
-      ${n === d.chosen ? '' : `<button class="btn btn-small" data-use="${n}">${icon('check')} ${t('voice.use')}</button>`}</div></div>`).join('')
+      ${n === d.chosen ? '' : `<button class="btn btn-small" data-use="${n}">${icon('check')} ${t('voice.use')}</button>
+        <button class="btn btn-small btn-danger" data-vdel="${n}" title="${t('voice.delete')}">${icon('trash-2')}</button>`}</div></div>`).join('')
     : `<div class="empty-list">${t('voice.none')}</div>`;
   icons();
   clearTimeout(VOICE.timer);
@@ -2409,7 +2414,10 @@ const nbArgs = () => ({ root: S.prefs.workspace, lang: document.documentElement.
 async function openNotebooks() {
   openModal('notebooks', t('nb.title'));
   $('#modalBody').innerHTML = `<div class="settings-grid">
-    <small class="muted-txt">${t('nb.hint')}</small>
+    <div class="muted-txt nb-guide">${t('nb.hint')}
+      <div><b>${t('nb.secSources')}</b>: ${t('nb.introSources')}</div>
+      <div><b>${t('nb.secAsk')}</b>: ${t('nb.introAsk')}</div>
+      <div><b>${t('nb.secBook')}</b>: ${t('nb.introBook')}</div></div>
     <div class="toolbar" style="margin:0"><input id="nbNew" class="field" placeholder="${t('nb.newPh')}">
       <button id="nbCreate" class="btn btn-accent">${icon('plus')} ${t('nb.create')}</button></div>
     <input type="file" id="nbFiles" multiple hidden accept="${NB_ACCEPT}">
@@ -2472,7 +2480,8 @@ function nbBooks(b) {   // audiobooks being made or stopped halfway
       ? `<button class="btn btn-small" data-a="bookstop" data-s="${esc(s.name)}">${icon('square')} ${t('nb.bookStop')}</button>`
       : `<button class="btn btn-small" data-a="book" data-s="${esc(s.name)}">${icon('play')} ${t('nb.bookContinue')}</button>`;
     return `<div class="toolbar nb-row">${['running', 'waiting'].includes(k.state) ? icon('loader-2', 'spin') : icon('headphones')}
-      <span class="nb-name">${esc(s.name)}</span><span class="muted-txt">${what}</span>${btn}</div>`;
+      <span class="nb-name">${esc(s.name)}</span><span class="muted-txt">${what}</span>${btn}
+      <button class="btn btn-small" data-a="discard" data-s="${esc(s.name)}" data-p="${esc(pct)}" title="${t('nb.discardHint')}">${icon('x')} ${t('nb.discard')}</button></div>`;
   }).join('');
 }
 
@@ -2484,50 +2493,61 @@ function renderNotebooks() {
   const open = new Set([...el.querySelectorAll('details[open]')].map(d => d.dataset.k));   // keep what was unfolded
   const typed = Object.fromEntries([...el.querySelectorAll('[data-nb]')].map(c => [c.dataset.nb, $('.nb-url', c)?.value || '']));
   const picked = Object.fromEntries([...el.querySelectorAll('[data-nb]')].map(c => [c.dataset.nb, $('.nb-src', c)?.value || '']));
+  const moving = Object.fromEntries([...el.querySelectorAll('.nb-acts')].map(r => [`${r.closest('[data-nb]').dataset.nb}/${r.dataset.s}`, $('.nb-to', r).value]));
   el.innerHTML = NB.data.length ? NB.data.map(b => {
     const ready = b.sources.filter(s => s.indexed);
     const status = NB.busy[b.name] ? `${icon('loader-2', 'spin')} ${esc(NB.busy[b.name])}`
       : b.job?.state === 'indexing' ? `${icon('loader-2', 'spin')} ${t('nb.indexing', { done: b.job.done, total: b.job.total, name: b.job.current || '' })}`
       : b.paused ? `${icon('pause')} ${t('nb.pausedNote')}` : '';
-    return `<div class="job" data-nb="${esc(b.name)}">
-      <div class="job-head">${icon('book-open')}<span class="t">${esc(b.name)}</span>
+    const busy = b.job?.state === 'indexing' || b.sources.some(s => ['running', 'waiting'].includes(s.book?.state));
+    const k = `nb:${b.name}`;
+    return `<details class="job nb-card" data-nb="${esc(b.name)}" data-k="${esc(k)}" ${open.has(k) || NB.data.length === 1 ? 'open' : ''}>
+      <summary class="job-head">${icon('chevron-right', 'chev')}${icon('book-open')}<span class="t">${esc(b.name)}</span>
+        ${busy ? icon('loader-2', 'spin') : ''}<small class="muted-txt">${t('nb.count', { n: b.sources.length, a: b.audio.length })}</small>
         <button class="btn btn-small" data-a="open" title="${t('nb.openFolder')}">${icon('folder-open')}</button>
-        <button class="btn btn-small" data-a="delnb" title="${t('nb.deleteNb')}">${icon('trash-2')}</button></div>
+        <button class="btn btn-small" data-a="delnb" title="${t('nb.deleteNb')}">${icon('trash-2')}</button></summary>
       ${status ? `<div class="muted-txt nb-status">${status}</div>` : ''}
 
       <div class="nb-sec"><div class="nb-h">${t('nb.secSources')}</div>
         ${b.sources.map(s => `<details data-k="${esc(b.name + '/' + s.name)}" ${open.has(b.name + '/' + s.name) ? 'open' : ''}>
           <summary class="nb-row" title="${t('nb.seeSummary')}">${icon('chevron-right', 'chev')}<span class="dot ${s.indexed ? 'on' : ''}"></span><span class="nb-name">${esc(s.name)}</span>
-            <span class="muted-txt">${s.error ? `⚠️ ${esc(s.error)}` : s.indexed ? t(s.passages === 1 ? 'nb.passage1' : 'nb.passages', { n: s.passages }) : t('nb.pending')}</span>
-            <button class="btn btn-small" data-a="delsrc" data-s="${esc(s.name)}" style="padding:2px 6px" title="${t('nb.deleteSrc')}">${icon('trash-2')}</button></summary>
-          <div class="muted-txt nb-summary">${esc(s.summary || t('nb.noSummary'))}</div></details>`).join('') || `<div class="muted-txt">${t('nb.noSources')}</div>`}
+            <span class="muted-txt">${s.error ? `⚠️ ${esc(s.error)}` : s.skipped ? t('nb.skipped') : s.indexed ? t(s.passages === 1 ? 'nb.passage1' : 'nb.passages', { n: s.passages }) : t('nb.pending')}</span></summary>
+          <div class="muted-txt nb-summary">${esc(s.skipped ? t('nb.skippedNote') : s.summary || t('nb.noSummary'))}</div>
+          <div class="toolbar nb-row nb-acts" data-s="${esc(s.name)}">
+            ${s.skipped ? `<button class="btn btn-small" data-a="reindexsrc" data-s="${esc(s.name)}">${icon('refresh-cw')} ${t('nb.reindexOne')}</button>`
+              : s.indexed ? `<button class="btn btn-small" data-a="unindex" data-s="${esc(s.name)}" title="${t('nb.unindexHint')}">${icon('eraser')} ${t('nb.unindex')}</button>` : ''}
+            <input class="field nb-to" list="nbNames" placeholder="${t('nb.movePh')}" value="${esc(moving[`${b.name}/${s.name}`] || '')}">
+            <button class="btn btn-small" data-a="move" data-s="${esc(s.name)}">${icon('folder-input')} ${t('nb.move')}</button>
+            <button class="btn btn-small btn-danger" data-a="delsrc" data-s="${esc(s.name)}">${icon('trash-2')} ${t('nb.deleteSrc')}</button></div></details>`).join('') || `<div class="muted-txt">${t('nb.noSources')}</div>`}
         <div class="toolbar nb-add"><button class="btn btn-small" data-a="files">${icon('file-plus')} ${t('nb.addFiles')}</button>
           <input class="field nb-url" placeholder="${t('nb.urlPh')}" value="${esc(typed[b.name] || '')}">
           <button class="btn btn-small" data-a="url">${icon('globe')} ${t('nb.addUrl')}</button></div></div>
 
       <div class="nb-sec"><div class="nb-h">${t('nb.secAsk')}</div>
         <div class="toolbar nb-row"><button class="btn btn-small btn-accent" data-a="ask" ${ready.length ? '' : 'disabled'}>${icon('message-circle')} ${t('nb.ask')}</button>
-          <small class="muted-txt">${ready.length ? t('nb.askHint', { name: esc(b.name) }) : t('nb.askWait')}</small></div></div>
+          <small class="muted-txt">${ready.length ? t('nb.askHint', { name: esc(b.name) }) : t('nb.askWait')}</small></div>
+        <div class="toolbar nb-row"><small class="muted-txt" style="flex:1">${b.paused ? t('nb.indexDeleted')
+          : b.passages ? t('nb.indexInfo', { n: b.passages, size: nbSize(b.size), how: t(b.vectors ? 'nb.indexHybrid' : 'nb.indexWords') }) : t('nb.indexEmpty')}</small>
+          <button class="btn btn-small" data-a="index" title="${t('nb.refreshHint')}">${icon('refresh-cw')} ${t(b.paused ? 'nb.indexAgain' : 'nb.reindex')}</button>
+          ${b.passages ? `<button class="btn btn-small btn-danger" data-a="clear">${icon('eraser')} ${t('nb.clearIndex')}</button>` : ''}</div></div>
 
       <div class="nb-sec"><div class="nb-h">${t('nb.secBook')}</div>
         <div class="toolbar nb-row"><select class="field nb-voice"><option value="">${t('nb.vApp')}</option>
           ${NB.voices.map(v => `<option value="${esc(v.id)}" ${v.id === b.voice ? 'selected' : ''}>${esc(nbVoiceLabel(v))}</option>`).join('')}
           ${b.voice && !NB.voices.some(v => v.id === b.voice) ? `<option value="${esc(b.voice)}" selected>${esc(b.voice)}</option>` : ''}</select>
           <button class="btn btn-small" data-a="try">${icon('play')} ${t('nb.vTry')}</button></div>
-        ${ready.length ? `<div class="toolbar nb-row"><select class="field nb-src">${ready.map(s => `<option value="${esc(s.name)}" ${picked[b.name] === s.name ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
+        ${ready.length ? `<div class="toolbar nb-row"><select class="field nb-src"><option value="">${t('nb.pickBook')}</option>${ready.map(s => `<option value="${esc(s.name)}" ${picked[b.name] === s.name ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
           <button class="btn btn-small" data-a="book">${icon('headphones')} ${t('nb.book')}</button></div>` : ''}
         ${nbBooks(b)}
-        ${b.audio.map(a => /\(audiolibro\)/.test(a)
-          ? `<div class="toolbar nb-row"><button class="btn btn-small" data-a="openaudio" data-f="${esc(a)}" title="${t('nb.openPlayer')}">${icon('headphones')} ${esc(a)}</button>${nbCopyBtn(a)}</div>`
-          : `<div class="toolbar nb-row"><button class="btn btn-small" data-a="play" data-f="${esc(a)}">${icon(NB.audio?.file === a ? 'square' : 'play')} ${esc(a)}</button>${nbCopyBtn(a)}</div>`).join('')}</div>
+        ${b.audio.length ? `<div class="nb-h nb-sub">${t('nb.doneAudios')}</div>` : ''}
+        ${b.audio.map(a => `<div class="toolbar nb-row">${/\(audiolibro\)/.test(a)
+          ? `<button class="btn btn-small nb-audio" data-a="openaudio" data-f="${esc(a)}" title="${t('nb.openPlayer')}">${icon('headphones')} ${esc(a)}</button>`
+          : `<button class="btn btn-small nb-audio" data-a="play" data-f="${esc(a)}">${icon(NB.audio?.file === a ? 'square' : 'play')} ${esc(a)}</button>`}${nbCopyBtn(a)}
+          <button class="btn btn-small" data-a="delaudio" data-f="${esc(a)}" title="${t('nb.deleteAudio')}">${icon('trash-2')}</button></div>`).join('')}</div>
 
-      <div class="nb-sec"><div class="nb-h">${t('nb.secIndex')}</div>
-        <div class="toolbar nb-row"><small class="muted-txt" style="flex:1">${b.paused ? t('nb.indexDeleted')
-          : b.passages ? t('nb.indexInfo', { n: b.passages, size: nbSize(b.size), how: t(b.vectors ? 'nb.indexHybrid' : 'nb.indexWords') }) : t('nb.indexEmpty')}</small>
-          <button class="btn btn-small" data-a="index" title="${t('nb.refreshHint')}">${icon('refresh-cw')} ${t(b.paused ? 'nb.indexAgain' : 'nb.reindex')}</button>
-          ${b.passages ? `<button class="btn btn-small" data-a="clear">${icon('trash-2')} ${t('nb.clearIndex')}</button>` : ''}</div></div>
-    </div>`;
-  }).join('') : `<div class="empty-list">${t('nb.none')}</div>`;
+    </details>`;
+  }).join('') + `<datalist id="nbNames">${NB.data.map(b => `<option value="${esc(b.name)}">`).join('')}</datalist>`
+    : `<div class="empty-list">${t('nb.none')}</div>`;
   icons();
 }
 
@@ -2543,7 +2563,20 @@ async function nbAction(e) {
   if (act === 'index') return call('/notebooks/index', {});
   if (act === 'clear') return confirm(t('nb.confirmClear', { name })) && call('/notebooks/clear', {});
   if (act === 'delsrc') return confirm(t('nb.confirmDelSrc', { name: btn.dataset.s })) && call('/notebooks/remove', { source: btn.dataset.s });
-  if (act === 'delnb') return confirm(t('nb.confirmDelNb', { name })) && call('/notebooks/delete', {});
+  if (act === 'delnb') return confirm(t('nb.confirmDelNb', { name, n: b.sources.length, a: b.audio.length })) && call('/notebooks/delete', {});
+  if (act === 'unindex') return confirm(t('nb.confirmUnindex', { name: btn.dataset.s })) && call('/notebooks/unindex', { source: btn.dataset.s });
+  if (act === 'reindexsrc') return call('/notebooks/reindex', { source: btn.dataset.s });
+  if (act === 'discard') return confirm(t('nb.confirmDiscard', { name: btn.dataset.s, pct: btn.dataset.p })) && call('/notebooks/discard', { source: btn.dataset.s });
+  if (act === 'delaudio') return confirm(t('nb.confirmDelAudio', { name: btn.dataset.f })) && call('/notebooks/delaudio', { file: btn.dataset.f });
+  if (act === 'move') {
+    const to = $('.nb-to', btn.parentElement).value.trim();
+    if (!to) return $('.nb-to', btn.parentElement).focus();
+    try {
+      const r = await local('/notebooks/move', { ...nbArgs(), name, source: btn.dataset.s, to });
+      toast(t('nb.moved', { name: btn.dataset.s, to: r.name }), 'ok');
+    } catch (err) { toast(err.message, 'err'); }
+    return loadNotebooks();
+  }
   if (act === 'ask') {
     closeModal();
     if (!S.prefs.files) { S.prefs.files = true; save(); renderAll(); }   // the notebook tools come with the workspace
@@ -2559,7 +2592,10 @@ async function nbAction(e) {
   if (act === 'try') return nbTry($('.nb-voice', card).value, btn);   // what is chosen in the list now
   if (act === 'book' || act === 'bookstop') {
     const source = btn.dataset.s || $('.nb-src', card)?.value;
+    if (!source) return toast(t('nb.pickFirst'), 'warn');   // no book is chosen by itself
     if (act === 'book' && !b.voice) return toast(t('nb.vFirst'), 'err');
+    const stem = source.replace(/\.[^.]+$/, '');
+    if (act === 'book' && !btn.dataset.s && b.audio.includes(`${stem} (audiolibro).m4a`) && !confirm(t('nb.confirmRedo', { name: source }))) return;
     return call('/notebooks/book', { source, stop: act === 'bookstop' });
   }
   if (act === 'url' && !NB.busy[name]) {

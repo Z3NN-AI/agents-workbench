@@ -194,6 +194,17 @@ def candidate(n):
     return f.read_bytes() if f.exists() else None
 
 
+def delete_voice(n):
+    """A designed voice to the Trash (not the one in use)."""
+    f = VOICES / "candidates" / f"{int(n)}.wav"
+    if not f.exists():
+        raise ValueError("that voice does not exist")
+    if _vstate().get("chosen") == int(n):
+        raise ValueError("it is the voice in use: choose another one first")
+    import workspace
+    workspace._trash(f)
+
+
 def choose(n):
     f = VOICES / "candidates" / f"{int(n)}.wav"
     if not f.exists():
