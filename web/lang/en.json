@@ -544,6 +544,7 @@
   "voice.use": "Use this one",
   "err.cutThinking": "Cut off before finishing: the model spent the reply limit ({n} tokens) thinking and did nothing. It did not finish.",
   "err.cutAnswer": "Cut off before finishing: the reply hit the limit ({n} tokens) halfway.",
+  "err.loop": "The model got stuck repeating itself in a loop, so the app stopped it.",
   "err.empty": "The model stopped without answering or doing anything. It did not finish.",
   "err.rounds": "Stopped before finishing: it used all {n} tool rounds a turn has.",
   "toast.stoppedBad": "Stopped without finishing: {title}"

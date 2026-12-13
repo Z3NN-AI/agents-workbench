@@ -217,17 +217,59 @@ def stop(nb, name):
         job["stop"] = True
 
 
+def unfinished(nb, key):
+    """The voice of a book that was being made when the app closed (or failed), to go on with it; None if it was
+    stopped by the user, finished or never started."""
+    try:
+        st = json.loads(_paths(nb, key)[0].read_text())
+    except (OSError, ValueError):
+        return None
+    return st.get("voice") if st.get("resume") else None
+
+
+def _awake():
+    """While a book is made (often all night): no App Nap and no idle sleep of the Mac. The screen can still turn
+    off; closing the lid still puts it to sleep."""
+    try:
+        from Foundation import NSActivityUserInitiated, NSProcessInfo
+        info = NSProcessInfo.processInfo()
+        activity = info.beginActivityWithOptions_reason_(NSActivityUserInitiated, "Making an audiobook")
+        return lambda: info.endActivity_(activity)
+    except Exception:
+        return lambda: None
+
+
+def _patient(job, fn):
+    """A piece that fails because the server cannot be reached or is busy (Wi-Fi, the Mac waking up, the server
+    restarting) is tried again every 30 seconds for up to half an hour, instead of stopping the book."""
+    since = time.time()
+    while True:
+        try:
+            return fn()
+        except Exception as e:   # noqa: BLE001
+            msg = str(e)
+            passing = not isinstance(e, RuntimeError) or "answered 5" in msg or "not on the oMLX server" in msg
+            if not passing or job["stop"] or time.time() - since > 1800:
+                raise
+            job["error"] = f"waiting for the voice server: {msg[:150]}"
+            time.sleep(30)
+            job["error"] = None
+
+
 def _run(nb, name, meta_entry, voice, lang, job):
     with _lock:
         if job["stop"]:
             job["state"] = "stopped"
             return
         job["state"] = "running"
+        done = _awake()
         try:
             _work(nb, name, meta_entry, voice, lang, job)
             job["state"] = "done" if not job["stop"] else "stopped"
         except Exception as e:   # noqa: BLE001 - shown in the window; the work so far is kept
             job["state"], job["error"] = "failed", str(e)[:300]
+        finally:
+            done()
 
 
 def _work(nb, name, meta_entry, voice, lang, job):
@@ -240,6 +282,7 @@ def _work(nb, name, meta_entry, voice, lang, job):
         st = {}
     if st.get("voice") != voice or st.get("total") != len(pieces):   # another voice, or the source changed
         st = {"voice": voice, "total": len(pieces), "done": 0, "bytes": 0, "rate": None, "chapters": []}
+    st["resume"] = True   # if the app closes, it goes on when it opens again (until the user stops it)
     with open(pcm_path, "ab") as pcm:
         pcm.truncate(st["bytes"])   # drop what was written after the last saved piece
     job.update(total=len(pieces), done=st["done"])
@@ -247,9 +290,11 @@ def _work(nb, name, meta_entry, voice, lang, job):
     with open(pcm_path, "ab") as pcm:
         for i in range(st["done"], len(pieces)):
             if job["stop"]:
+                st["resume"] = False
+                st_path.write_text(json.dumps(st, ensure_ascii=False))
                 return
             text, pause, chapter = pieces[i]
-            rate, frames = _speak_piece(client, voice, text, lang, st["rate"])
+            rate, frames = _patient(job, lambda: _speak_piece(client, voice, text, lang, st["rate"]))
             if st["rate"] and rate != st["rate"]:
                 raise RuntimeError("the voice changed its sample rate halfway")
             st["rate"] = rate

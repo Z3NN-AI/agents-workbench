@@ -4,6 +4,15 @@ All notable changes to this project are listed here. Versions follow [semantic v
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-13
+
+### Added
+- **Tools on demand**: every request carried about 10,000 tokens of tool descriptions, a "hello" too. Now the everyday tools (files, web, calculator, quotes, browser, skills, MCP) are always there and the rest come in groups (charts, cards, animations and subtitles, notebooks, videos and transcription, images, decisions, your own tools) that the model loads with `use_tools` when a task needs one; a loaded group stays for the rest of the conversation. A call to a tool of a group that is not loaded loads it too, so a skill that names a tool still works. "Try" in Features and "Ask" in Notebooks send the group with the message. A "hello" went from 41 tools and about 10,300 tokens to 19 tools and about 3,600, so a model just loaded answers sooner.
+- **Loops are stopped**: a model stuck repeating itself (Qwen writing "Let me check… Let me check…" until the reply limit) is caught while it writes, in its thinking or its answer: long text in short sentences, many starting with "Let me" or with the same three words; tables, lists and headings do not count. The reply is stopped and the model is told to take one step or finish; the third time in a turn, the work stops with the reason. Helpers too. Tested on 307 long saved texts (thinking, answers, web pages) with no false alarm; typical loops are caught after about 3,000 characters.
+
+### Fixed
+- Audiobooks no longer stop overnight: while a book is being made the Mac does not go to idle sleep (closing the lid still puts it to sleep), and a piece that fails because the voice server cannot be reached or is busy is tried again every 30 seconds for up to half an hour. A book that was being made when the app closed goes on by itself when the app opens again; one stopped with Stop does not.
+
 ## [1.5.1] - 2026-12-12
 
 ### Fixed
@@ -130,7 +139,8 @@ All notable changes to this project are listed here. Versions follow [semantic v
 
 First public release.
 
-[Unreleased]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.5.1...HEAD
+[Unreleased]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.5.1...v1.6.0
 [1.5.1]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.3.0...v1.4.0

@@ -544,6 +544,7 @@
   "voice.use": "Usar esta",
   "err.cutThinking": "Se ha cortado sin terminar: el modelo gastó el límite de respuesta ({n} tokens) pensando y no llegó a hacer nada. No es que haya acabado.",
   "err.cutAnswer": "Se ha cortado sin terminar: la respuesta llegó al límite ({n} tokens) a medias.",
+  "err.loop": "El modelo se quedó repitiendo lo mismo en bucle y la app lo paró.",
   "err.empty": "El modelo ha terminado sin responder ni hacer nada. No es que haya acabado.",
   "err.rounds": "Se ha parado sin terminar: gastó las {n} rondas de herramientas que tiene un turno.",
   "toast.stoppedBad": "Se ha parado sin terminar: {title}"

@@ -245,6 +245,16 @@ def audiobook(root, lang, name, source, voice_id=None, stop=False):
     audiobooks.start(nb, source, m, voice_id, lang)
 
 
+def resume_audiobooks(root, lang):
+    """When the app opens: the audiobooks that were being made when it closed go on (not the ones the user stopped)."""
+    base = _base(root, lang)
+    for nb in (p for p in base.iterdir() if p.is_dir()) if base.is_dir() else []:
+        for name, m in _meta(nb).items():
+            v = m.get("key") and (nb / name).exists() and audiobooks.unfinished(nb, m["key"])
+            if v:
+                audiobooks.start(nb, name, m, v, lang)
+
+
 def create(root, lang, name):
     return _notebook(root, lang, name, create=True).name
 

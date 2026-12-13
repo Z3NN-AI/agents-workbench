@@ -306,6 +306,10 @@ const FEATURES = [
     ['translate', 'languages', [], null, () => openTranslate()], ['copy', 'clipboard-copy', [], null, null]]],
 ];
 
+// The group of tools on demand that a feature uses: "Try" sends it with the example.
+const FEATURE_GROUP = { card: 'cards', chart: 'charts', decide: 'decisions', videodl: 'videos', transcript: 'videos',
+  transcribe: 'videos', images: 'images' };
+
 function openFeatures() {
   openModal('features', t('features.title'));
   const sw = k => t(TOOL_TOGGLES.find(x => x[0] === k)?.[2] || 'chip.mcpTitle');
@@ -323,6 +327,7 @@ function openFeatures() {
     const [, , needs, , action] = FEATURES.flatMap(([, items]) => items).find(x => x[0] === b.dataset.feat);
     if (action) { closeModal(); return action(); }
     needs.forEach(k => setToggle(k, true));   // switch on what it needs
+    S.pendingGroups = FEATURE_GROUP[b.dataset.feat] ? [FEATURE_GROUP[b.dataset.feat]] : null;   // and its tools, with the example
     save(); renderTopbar(); closeModal();
     const input = $('#input');
     input.value = t(`feat.${b.dataset.feat}.ex`); autosize(); input.focus();
@@ -582,7 +587,16 @@ function genRelease() {
 const CUT_NOTE = '\n\n[Note from the app: your last reply ran out of room while you were still thinking, so nothing '
   + 'was done. Do not work it all out again in your head: take the next step now with one tool call (calculate for '
   + 'figures, write_file for the file), and keep your thinking short.]';
+// The same for a model stuck in a loop (Qwen writing "Let me check… Let me check…" until the limit): streamOnce
+// stops it, and twice per turn it is told to take one step or finish; the third time the turn ends with the error.
+const LOOP_NOTE = '[Note from the app: you were stuck repeating yourself, so your reply was stopped. Do not start '
+  + 'over: make exactly one tool call for the next step, or give the final answer and end.]';
 function nudgeAfterCut(messages, holder) {
+  if (messages[messages.length - 1]?._looped) {
+    if ((holder.loops = (holder.loops || 0) + 1) > 2) return false;
+    messages.push({ role: 'user', content: LOOP_NOTE });
+    return true;
+  }
   if (!messages[messages.length - 1]?._cutThinking || (holder.cuts = (holder.cuts || 0) + 1) > 2) return false;
   const prev = messages[messages.length - 2];
   if (prev?.role === 'tool') prev.content += CUT_NOTE;
@@ -599,7 +613,7 @@ async function runWorker(args, run, el) {
   const box = subAgentEl({ model: worker, messages: [] });
   el.open = true; el.appendChild(box); el._sub = box; icons();
   const tiny = isTiny(worker);
-  const sub = { chatId: run.chatId, abort: run.abort, row: run.row, body: $('.body', box), skills: run.skills, worker: true, tiny,
+  const sub = { chatId: run.chatId, abort: run.abort, row: run.row, body: $('.body', box), skills: run.skills, worker: true, tiny, groups: [],
     prefs: { ...structuredClone(run.prefs), model: worker, coord: false, research: false, think: 'auto', budget: null,
       web: run.prefs.web || run.prefs.research, files: run.prefs.files || run.prefs.research } };
   const rounds = tiny ? TINY_ROUNDS : WORKER_ROUNDS;
@@ -609,7 +623,7 @@ async function runWorker(args, run, el) {
   const local = !tiny && !info(worker).cloud;
   try {
     for (let round = 0; round <= rounds; round++) {
-      sub.tools = round >= rounds ? [] : tiny ? [...(S.cfg.quote_tools || []), ...(S.cfg.calc_tools || [])] : activeTools(sub.prefs);
+      sub.tools = round >= rounds ? [] : tiny ? [...(S.cfg.quote_tools || []), ...(S.cfg.calc_tools || [])] : activeTools(sub.prefs, sub.groups);
       if (local) await genSlot();
       try { last = await streamOnce(c, sub, sub.tools); }
       catch (e) { if (!local || !OOM.test(e.message)) throw e; last = { role: 'assistant', content: '', _error: e.message }; }
@@ -637,7 +651,49 @@ async function runWorker(args, run, el) {
   return data.length ? `${report}\n\nData the tool returned:\n${data.join('\n')}` : report;
 }
 
-function activeTools(prefs = S.prefs) {
+// ---------- tools on demand ----------
+// About 10,000 tokens of tool descriptions went with every request, a "hola" too. The everyday ones (files, web,
+// calculator, quotes, browser, skills, MCP) are always there; the rest come in groups that the model loads with
+// use_tools when a task needs one, and they stay for the rest of the conversation. A call to a tool of a group that
+// is not loaded loads it too (a skill may name the tool), and "Try" in Features loads the group it shows.
+const TOOL_GROUPS = {
+  charts: [p => p.files ? S.cfg.chart_tools || [] : [], 'bar and line charts (PNG) from figures'],
+  cards: [p => [...(p.web ? S.cfg.card_tools || [] : []), ...(p.files ? S.cfg.datacard_tools || [] : [])],
+    'image cards: a company\'s latest quarterly results, or figures you already have'],
+  animations: [p => p.files ? S.cfg.animation_tools || [] : [], 'explainer animations rendered to MP4; subtitles burned into videos'],
+  notebooks: [p => p.files ? S.cfg.notebook_tools || [] : [],
+    "the user's notebooks of books and documents: search them with page citations, add sources, audio overviews"],
+  videos: [p => [...(p.web ? S.cfg.video_tools || [] : []), ...(p.files ? S.cfg.asr_tools || [] : [])],
+    'download a video or its audio, video transcripts, transcribe audio files'],
+  images: [p => p.files && S.cfg.images ? S.cfg.image_tools || [] : [], 'pictures made with Image Playground'],
+  decisions: [p => decisionTools(p), 'yes/no, choice or scale decisions with probabilities over many texts, PDF pages, photos or video frames'],
+  mine: [p => p.web || p.files ? S.cfg.plugin_tools || [] : [], "the user's own tools"],
+};
+const groupTools = (g, p) => TOOL_GROUPS[g][0](p.research ? { ...p, web: true, files: true } : p);
+const groupsFor = p => Object.keys(TOOL_GROUPS).filter(g => groupTools(g, p).length);
+const groupOf = (name, p) => groupsFor(p).find(g => toolNames(groupTools(g, p)).has(name));
+function groupsNote(p) {
+  const list = groupsFor(p);
+  if (!list.length) return '';
+  return `## More tools
+Besides the tools you have, these groups of tools can be loaded with use_tools when a task needs them; once loaded \
+they stay for the rest of the conversation:
+${list.map(g => `- ${g}: ${TOOL_GROUPS[g][1]}${g === 'mine' ? ` (${[...toolNames(groupTools('mine', p))].join(', ')})` : ''}`).join('\n')}`;
+}
+function useToolsTool(list) {
+  return { type: 'function', function: { name: 'use_tools',
+    description: 'Load one or more groups of extra tools (see "More tools" in your instructions) for the rest of this '
+      + 'conversation. Call it before a task that needs them; the tools are available at once.',
+    parameters: { type: 'object', properties: { groups: { type: 'array', items: { type: 'string', enum: list },
+      description: 'Group names.' } }, required: ['groups'] } } };
+}
+function loadGroups(run, list) {
+  const ok = [].concat(list || []).filter(g => groupsFor(run.prefs).includes(g));
+  for (const g of ok) if (!run.groups.includes(g)) { run.groups.push(g); run.tools.push(...groupTools(g, run.prefs)); }
+  return ok;
+}
+
+function activeTools(prefs = S.prefs, groups = []) {
   if (prefs.research) prefs = { ...prefs, web: true, files: true };
   if (prefs.coord) {   // the coordinator delegates; it only reads files and skills to check the work
     const tools = [DELEGATE_TOOL, ...(S.cfg.calc_tools || [])];
@@ -652,19 +708,12 @@ function activeTools(prefs = S.prefs) {
   const up = omlxUp();   // web search and MCP tools run on the oMLX server
   const tools = prefs.web && up ? [...WEB_TOOLS] : [];
   tools.push(...(S.cfg.calc_tools || []));   // exact sums, always
-  if (prefs.web) tools.push(...(S.cfg.quote_tools || []), ...(S.cfg.history_tools || []), ...(S.cfg.card_tools || []),
-    ...(S.cfg.video_tools || []));   // market data from Yahoo Finance; videos (yt-dlp)
-  if (prefs.web || prefs.files) tools.push(...(S.cfg.plugin_tools || []));   // the user's own tools (Tools folder)
+  if (prefs.web) tools.push(...(S.cfg.quote_tools || []), ...(S.cfg.history_tools || []));   // market data from Yahoo Finance
   if (prefs.files) tools.push(...(S.cfg.file_tools || []));
   const seen = info(prefs.model);
   if (prefs.files && (seen.model_type === 'vlm' || seen.vision)) tools.push(...(S.cfg.pdf_look_tools || []));   // a PDF page as a picture
-  if (prefs.files && S.cfg.images) tools.push(...(S.cfg.image_tools || []));   // saved in the workspace
-  if (prefs.files) tools.push(...(S.cfg.chart_tools || []), ...(S.cfg.datacard_tools || []), ...(S.cfg.animation_tools || []),
-    ...(S.cfg.asr_tools || []));   // charts, transcribing files
-  if (prefs.files) tools.push(...(S.cfg.notebook_tools || []));   // the user's notebooks of sources (NotebookLM-style)
   if (prefs.files && S.cfg.browser) tools.push(...(S.cfg.show_tools || []));   // workspace files in the side browser
   if (prefs.skills) tools.push(...(S.cfg.skill_tools || []));
-  tools.push(...decisionTools(prefs));   // small decision models on oMLX
   if (prefs.mcp && up) tools.push(...S.mcpTools.filter(x => !(prefs.web && WEB_ROUTES[x.function.name])));
   if (S.cfg.browser && (prefs.web || S.browser.open)) {
     tools.push(...(S.cfg.browser_tools || []));
@@ -672,6 +721,9 @@ function activeTools(prefs = S.prefs) {
     const mi = info(prefs.model);
     if (mi.model_type === 'vlm' && !mi.cloud) tools.push(...(S.cfg.look_tools || []));
   }
+  const more = groupsFor(prefs);   // the groups on demand: the loaded ones, and the tool that loads the rest
+  for (const g of groups) if (more.includes(g)) tools.push(...groupTools(g, prefs));
+  if (more.length) tools.push(useToolsTool(more));
   return tools;
 }
 
@@ -1446,7 +1498,7 @@ function systemPrompt(run) {
   const research = p.research && !run.worker;
   return [p.system, p.coord ? coordNote(p) : '', research ? researchNote(p) : '', run.worker ? WORKER_NOTE : '',
     p.files || research ? WORKSPACE_NOTE : '',
-    p.skills ? skillsNote(run.skills) : '', p.telegram ? TG_NOTE : '',
+    p.skills ? skillsNote(run.skills) : '', p.coord ? '' : groupsNote(p), p.telegram ? TG_NOTE : '',
     dateNote(),
     'Always answer in the language the user writes in.'].filter(Boolean).join('\n\n');
 }
@@ -1504,6 +1556,7 @@ async function send(edit) {
   if (atts.length) { userMsg._att = atts.map(a => ({ name: a.name, kind: a.kind })); userMsg._text = text; }
   c.messages.push(userMsg);
   c.updated = Date.now();
+  if (!edit && S.pendingGroups) { c.toolGroups = [...new Set([...(c.toolGroups || []), ...S.pendingGroups])]; S.pendingGroups = null; }
   if (!edit) { input.value = ''; autosize(); S.attachments = []; renderAttachments(); }
 
   try {
@@ -1747,7 +1800,7 @@ async function manualCompact(c, focus) {
 async function runTurn(c, prefs) {
   const group = assistantRow(prefs.model);
   const run = { chatId: c.id, abort: new AbortController(), prefs: structuredClone(prefs), skills: [...S.skills],
-    start: c.messages.length, row: group.row, body: group.body };
+    start: c.messages.length, row: group.row, body: group.body, groups: (c.toolGroups ||= []) };
   S.runs[c.id] = run;
   local('/awake', { on: true }).catch(() => {});   // the Mac does not doze off or pause the app while it works
   stick = true;
@@ -1762,7 +1815,7 @@ async function runTurn(c, prefs) {
     const limit = T || (ctxMax ? Math.min(CONTINUE_AT, ctxMax / 2) : CONTINUE_AT);
     for (let round = 0; round <= maxRounds; round++) {
       if (T && !run.compactStuck && ctxUsed(c, run) > T) await autoCompact(c, run);
-      run.tools = round < maxRounds ? [...activeTools(run.prefs), ...(canContinue ? [CONTINUE_TOOL] : [])] : [];
+      run.tools = round < maxRounds ? [...activeTools(run.prefs, run.groups), ...(canContinue ? [CONTINUE_TOOL] : [])] : [];
       const m = await streamOnce(c, run, run.tools);
       if (round === maxRounds && !m._aborted && !m._error) m._error = t('err.rounds', { n: maxRounds });   // made to stop
       c.messages.push(m); produced = true; save();
@@ -1812,6 +1865,25 @@ async function runTurn(c, prefs) {
   return c.messages[c.messages.length - 1];
 }
 
+// A loop, on the end of what a model is writing: long, in short sentences (under 100 characters), and many of them
+// start with "Let me" or with the same three words. Tables, lists and headings do not count, so a long checklist is
+// not a loop. These are the rules of a detector shared online for the same problem.
+function isLoop(text) {
+  const prose = (text || '').slice(-6000).split('\n').filter(l => !/^\s*([|#>*+-]|\d+[.)]\s)/.test(l)).join(' ');
+  if (prose.length < 3000) return false;
+  const sents = prose.split(/[.!?…]+(?:\s+|(?=[A-ZÁÉÍÓÚÑ¿¡]))/).map(s => s.trim()).filter(Boolean);
+  const n = sents.length;
+  if (n < 20 || sents.filter(s => s.length < 100).length < 0.8 * n) return false;
+  const letMe = sents.filter(s => /^(let me|voy a)\b/i.test(s)).length;
+  if (letMe >= 10 && letMe >= 0.25 * n) return true;
+  const groups = {};
+  for (const s of sents) (groups[s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, '').split(/\s+/).slice(0, 3).join(' ')] ||= []).push(s);
+  const big = Object.values(groups);
+  const chars = a => a.reduce((k, s) => k + s.length, 0);
+  return Math.max(...big.map(g => g.length)) >= 10
+    && chars(big.filter(g => g.length >= 5).flat()) >= 0.4 * chars(sents);
+}
+
 async function streamOnce(c, run, tools) {
   const body = run.body;
   const m = { role: 'assistant', content: '', _model: run.prefs.model };
@@ -1823,7 +1895,10 @@ async function streamOnce(c, run, tools) {
         stream_options: { include_usage: true }, return_progress: true, ...genParams(run.prefs) };
   if (tools.length) req.tools = tools;
   const tStart = performance.now();
-  let tFirst = null, refused = null;
+  let tFirst = null, refused = null, looped = false, nextCheck = 3000;
+  const stop = new AbortController();   // the user's stop, or a loop (this reply only)
+  const onStop = () => stop.abort();
+  if (run.abort.signal.aborted) stop.abort(); else run.abort.signal.addEventListener('abort', onStop);
 
   // Live view of this message
   const wrap = document.createElement('div');
@@ -1850,7 +1925,7 @@ async function streamOnce(c, run, tools) {
   const schedule = () => { if (!frame) frame = requestAnimationFrame(paint); };
 
   const resp = await fetch(mi.cloud ? '/local/chat' : '/api/v1/chat/completions', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req), signal: run.abort.signal,
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req), signal: stop.signal,
   }).catch(e => { if (e.name === 'AbortError') return null; throw new Error(t('toast.noConnection', { error: e.message })); });
   if (!resp) { wrap.remove(); m._aborted = true; return m; }
   if (!resp.ok) { const txt = await resp.text(); wrap.remove(); throw new Error(errMessage(txt, resp.status)); }
@@ -1909,12 +1984,16 @@ async function streamOnce(c, run, tools) {
             if (tc.function?.name) slot.function.name = tc.function.name;
             if (tc.function?.arguments) slot.function.arguments += tc.function.arguments;
           }
+          if ((m._thinking || '').length + m.content.length >= nextCheck) {
+            nextCheck += 1500;
+            if (isLoop(m._thinking) || isLoop(m.content)) { looped = true; stop.abort(); }
+          }
           schedule();
         }
       }
     }
   } catch (e) {
-    if (e.name === 'AbortError') { m._aborted = true; calls = {}; }
+    if (e.name === 'AbortError') { calls = {}; if (!looped) m._aborted = true; }
     else if (!m.content) { wrap.remove(); throw e; }
     else m._error = e.message;
   }
@@ -1922,6 +2001,12 @@ async function streamOnce(c, run, tools) {
   if (refused) {   // Claude declined: the partial answer is discarded
     m.content = ''; m._thinking = ''; calls = {}; delete m._anthropic;
     m._error = t('err.refusal', { category: refused });
+  }
+  run.abort.signal.removeEventListener('abort', onStop);
+  if (looped) {   // what goes back to the model is only the start, not the repetition
+    if (m.content.length > 600) m.content = m.content.slice(0, 600) + ' […]';
+    m._looped = true;
+    m._error = t('err.loop');
   }
   if (!m._aborted && !m._error) {
     if (finish === 'length') {   // the reply limit cut it: a half-written tool call cannot run
@@ -1990,8 +2075,9 @@ async function runTool(tc, run) {
   try {
     if (run.fails[key] >= MAX_SAME_FAILS)
       content = `Error: this exact call already failed ${MAX_SAME_FAILS} times, so it was not run again. Change the arguments, use another tool, or tell the user what went wrong.`;
-    // Only run tools that were offered in this turn (a model may invent or remember other names).
-    else if (!toolNames(run.tools).has(name)) content = `Error: the tool ${name} is not available. Use only the tools you were given.`;
+    // Only run tools that were offered in this turn (a model may invent or remember other names); one of a group
+    // that is not loaded yet loads its group.
+    else if (!toolNames(run.tools).has(name) && !(run.groups && !run.prefs.coord && !run.tiny && groupOf(name, run.prefs) && loadGroups(run, [groupOf(name, run.prefs)]).length)) content = `Error: the tool ${name} is not available. Use only the tools you were given.`;
     else if (isFileTool(name)) content = (await local('/files', { root: run.prefs.workspace, name, args })).result;
     else if (isPluginTool(name)) content = (await local('/plugins/run', { name, root: run.prefs.workspace, args })).result;
     else if (name === 'look_pdf_page') {
@@ -1999,6 +2085,11 @@ async function runTool(tc, run) {
       content = r.result; image = r.image;
     }
     else if (isSkillTool(name)) content = (await local('/skills/run', { root: run.prefs.skillsDir, name, args })).result;
+    else if (name === 'use_tools') {
+      const ok = loadGroups(run, args.groups);
+      content = ok.length ? `Loaded: ${ok.join(', ')}. Their tools are available now.`
+        : `Error: no such group. These can be loaded: ${groupsFor(run.prefs).join(', ')}.`;
+    }
     else if (name === 'delegate_task') content = await runWorker(args, run, el);
     else if (name === 'continue_in_new_chat') {
       run.continueWith = String(args.message || '').trim();
@@ -2456,6 +2547,7 @@ async function nbAction(e) {
   if (act === 'ask') {
     closeModal();
     if (!S.prefs.files) { S.prefs.files = true; save(); renderAll(); }   // the notebook tools come with the workspace
+    S.pendingGroups = ['notebooks'];   // and go with the question
     const i = $('#input');
     i.value = t('nb.askPrefix', { name }); autosize(); i.focus();
     return;
@@ -3171,6 +3263,7 @@ async function tgCommand(chat, cmd, arg) {
       toast(t('toast.offlineStart'), 'err');
     }
     chooseInitialModel();
+    local('/notebooks/resume', nbArgs()).catch(() => {});   // audiobooks cut by closing the app go on
   }
   save();
   renderTopbar(); renderMessages();

@@ -56,7 +56,7 @@ import videos
 import workspace
 
 APP_NAME = "Agents Workbench"
-VERSION = "1.5.1"
+VERSION = "1.6.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 DATA = Path.home() / "Library" / "Application Support" / "oMLX Remote Chat"   # the app's first name: existing data stays put
@@ -415,6 +415,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"ok": True})
                 if path == "/local/notebooks/clear" and method == "POST":    # passages and vectors
                     notebooks.clear_index(root, lang, req.get("name"))
+                    return self.send_json({"ok": True})
+                if path == "/local/notebooks/resume" and method == "POST":   # when the app opens
+                    notebooks.resume_audiobooks(root, lang)
                     return self.send_json({"ok": True})
                 if path == "/local/notebooks/delete" and method == "POST":   # the whole notebook, to the Trash
                     notebooks.delete_notebook(root, lang, req.get("name"))
