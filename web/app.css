@@ -173,7 +173,7 @@ details[open] summary .chev { transform: rotate(180deg); }
 
 /* ---------- compositor ---------- */
 #composerWrap { padding: 0 24px 20px; }
-#composer { max-width: 820px; margin: 0 auto; background: var(--panel); border: 1px solid var(--border); border-radius: 20px; padding: 10px 12px 8px; box-shadow: 0 10px 35px rgba(0, 0, 0, .3); transition: border-color .15s; }
+#composer { position: relative; max-width: 820px; margin: 0 auto; background: var(--panel); border: 1px solid var(--border); border-radius: 20px; padding: 10px 12px 8px; box-shadow: 0 10px 35px rgba(0, 0, 0, .3); transition: border-color .15s; }
 #composer:focus-within { border-color: #3a4150; }
 #input { width: 100%; resize: none; border: 0; outline: none; background: none; padding: 6px 6px; max-height: 260px; line-height: 1.5; font-size: 15px; }
 .composer-bar { display: flex; align-items: center; gap: 8px; }
@@ -289,6 +289,11 @@ details.plain > summary svg { width: 15px; height: 15px; }
 .menu-item:hover { background: var(--panel-2); }
 .menu-item svg.lucide { width: 16px; height: 16px; color: var(--muted); }
 .menu-item small { color: var(--faint); }
+#slashMenu { padding: 6px; width: 100%; max-height: 40vh; display: block; }
+#slashMenu.hidden { display: none; }
+#slashMenu .menu-item kbd { display: none; margin-left: auto; font: inherit; color: var(--text); }
+#slashMenu .menu-item.on { background: var(--panel-2); font-weight: 600; }
+#slashMenu .menu-item.on kbd { display: inline; }
 .menu-item .tick { margin-left: auto; color: var(--accent); }
 .menu-sep { height: 1px; background: var(--border); margin: 5px 4px; }
 .pick-btn { display: flex; align-items: center; gap: 7px; max-width: 260px; padding: 6px 10px; border-radius: 9px; border: 1px solid transparent; background: none; color: var(--muted); font-size: 13px; }

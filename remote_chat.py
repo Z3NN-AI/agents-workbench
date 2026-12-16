@@ -853,6 +853,25 @@ def no_suspend(window):
         pass
 
 
+def plain_titlebar(window):
+    """The window's title bar in the app's own color (macOS paints it gray), with light text also in light mode."""
+    try:
+        import AppKit
+        from PyObjCTools import AppHelper
+        from webview.platforms.cocoa import BrowserView
+
+        def apply():
+            win = BrowserView.instances[window.uid].window
+            color = BrowserView.nscolor_from_hex(window.background_color)
+            win.setAppearance_(AppKit.NSAppearance.appearanceNamed_(AppKit.NSAppearanceNameDarkAqua))
+            win.setTitlebarAppearsTransparent_(True)
+            win.setBackgroundColor_(color)
+            win.contentView().superview().subviews().lastObject().setBackgroundColor_(color)   # pywebview paints it
+        AppHelper.callAfter(apply)
+    except Exception:
+        pass
+
+
 _awake = None   # macOS activity held while a chat works
 
 
@@ -909,6 +928,7 @@ def main():
     window.events.closing += _quiet_mupdf
     window.events.closing += asr.mic_cancel   # closed while dictating: the Mac's sound comes back
     window.events.shown += lambda: no_suspend(window)
+    window.events.shown += lambda: plain_titlebar(window)
     webview.start()
 
 

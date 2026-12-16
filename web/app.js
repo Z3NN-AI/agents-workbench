@@ -839,7 +839,8 @@ function renderTopbar() {
 // Context used by the conversation, as in the oMLX web chat.
 function renderCtx() {
   const c = cur(), el = $('#ctxMeter');
-  const u = c && [...c.messages].reverse().find(m => m._stats)?._stats;
+  const last = c && c.messages.findLast(m => m._stats || m._after);   // just compacted: what is left
+  const u = last && (last._stats || { prompt_tokens: last._after });
   const max = info().model_context_length;
   el.classList.toggle('hidden', !u);
   if (!u) return;
@@ -1037,9 +1038,7 @@ function bindChatDrag() {
     if (ok(id)) {
       if (drag.chat) { const c = S.chats.find(x => x.id === drag.chat); if (c) c.folder = id; }
       else { const f = folders().find(x => x.id === drag.folder); if (f) f.parent = id; }
-      const p = folders().find(x => x.id === id);
-      if (p) p.open = true;
-      save(); renderChatList();
+      save(); renderChatList();   // the folder stays as it was, open or closed: its number goes up
     }
     drag = null;
   };
@@ -2574,6 +2573,13 @@ function renderNotebooks() {
   icons();
 }
 
+function askNotebook(name) {   // the chat, ready for a question about this notebook
+  if (!S.prefs.files) { S.prefs.files = true; save(); renderAll(); }   // the notebook tools come with the workspace
+  S.pendingGroups = ['notebooks'];   // and go with the question
+  const i = $('#input');
+  i.value = t('nb.askPrefix', { name }); autosize(); i.focus();
+}
+
 async function nbAction(e) {
   const btn = e.target.closest('button[data-a]');
   if (!btn) return;
@@ -2602,11 +2608,7 @@ async function nbAction(e) {
   }
   if (act === 'ask') {
     closeModal();
-    if (!S.prefs.files) { S.prefs.files = true; save(); renderAll(); }   // the notebook tools come with the workspace
-    S.pendingGroups = ['notebooks'];   // and go with the question
-    const i = $('#input');
-    i.value = t('nb.askPrefix', { name }); autosize(); i.focus();
-    return;
+    return askNotebook(name);
   }
   if (act === 'play') return nbPlay(name, btn.dataset.f);
   if (act === 'copyaudio') return fetch(`/local/notebooks/audio?root=${encodeURIComponent(S.prefs.workspace || '')}&lang=${document.documentElement.lang}&name=${encodeURIComponent(name)}&file=${encodeURIComponent(btn.dataset.f)}&copy=1`)
@@ -3001,6 +3003,54 @@ function bindMicKey() {
   });
 }
 
+// ---------- "/" in the message box: a list with the commands and the notebooks to ask ----------
+const SLASH = { items: [], at: 0, books: [] };
+const slashOpen = () => !$('#slashMenu').classList.contains('hidden');
+const plain = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+function slashInput() {
+  const m = $('#input').value.match(/^\/ ?([^\s/]*)$/);   // not a path, nor a command with its text
+  if (!m) return slashOpen() && closeMenus();
+  if (!slashOpen()) {
+    closeMenus(); $('#slashMenu').classList.remove('hidden');
+    local(`/notebooks?root=${encodeURIComponent(S.prefs.workspace || '')}&lang=${document.documentElement.lang}`)
+      .then(d => { SLASH.books = d.notebooks.filter(b => b.passages).map(b => b.name); if (slashOpen()) slashRender(); }, () => {});
+  }
+  SLASH.at = 0;
+  slashRender();
+}
+
+function slashRender() {
+  const q = plain($('#input').value.slice(1).trim()), word = t('slash.notebook');
+  SLASH.items = [{ icon: 'fold-vertical', name: `/${t('slash.compact')}`, hint: t('slash.compactHint'), match: [t('slash.compact')],
+    pick: () => { const i = $('#input'); i.value = `/${t('slash.compact')} `; autosize(); i.focus(); } },
+  ...SLASH.books.map(b => ({ icon: 'book-open', name: b, hint: t('slash.notebookHint'), match: [word, b, ...b.split(/\s+/)], pick: () => askNotebook(b) }))]
+    .filter(x => x.match.some(w => plain(w).startsWith(q)));
+  SLASH.at = Math.min(SLASH.at, Math.max(0, SLASH.items.length - 1));
+  $('#slashMenu').innerHTML = SLASH.items.map((x, i) => `<div class="menu-item${i === SLASH.at ? ' on' : ''}" data-i="${i}">${icon(x.icon)}
+    <span>${esc(x.name)}</span><small>${esc(x.hint)}</small><kbd>↵</kbd></div>`).join('') || `<div class="menu-off">${t('slash.none')}</div>`;
+  icons();
+  $('#slashMenu .on')?.scrollIntoView({ block: 'nearest' });
+}
+
+function slashPick(i) {
+  closeMenus();
+  SLASH.items[i]?.pick();
+}
+
+function slashKey(e) {   // true if the list used the key
+  if (!slashOpen() || e.isComposing) return false;
+  const n = SLASH.items.length;
+  if (e.key === 'Escape') closeMenus();
+  else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { SLASH.at = (SLASH.at + (e.key === 'ArrowDown' ? 1 : n - 1)) % (n || 1); slashRender(); }
+  else if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+    if (e.key === 'Enter' && /^\/(compact|compactar)$/i.test($('#input').value)) { closeMenus(); return false; }   // typed whole: do it
+    if (n) slashPick(SLASH.at);
+  } else return false;
+  e.preventDefault();
+  return true;
+}
+
 function autosize() {
   const el = $('#input');
   el.style.height = 'auto';
@@ -3014,8 +3064,11 @@ function renderAll() {
 
 function bind() {
   const input = $('#input');
-  input.addEventListener('input', autosize);
+  input.addEventListener('input', () => { autosize(); slashInput(); });
+  $('#slashMenu').onmousedown = e => e.preventDefault();   // the box keeps the cursor
+  $('#slashMenu').onclick = e => { const it = e.target.closest('[data-i]'); if (it) slashPick(+it.dataset.i); };
   input.addEventListener('keydown', e => {
+    if (slashKey(e)) return;
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   });
   input.addEventListener('paste', e => {
@@ -3062,6 +3115,9 @@ function bind() {
   $('#newChat').onclick = () => { S.currentId = null; renderChatList(); renderMessages(); input.focus(); };
   $('#newFolder').onclick = () => newFolder();
   bindChatDrag();
+  const side = hide => { S.prefs.sideHidden = hide; $('#sidebar').classList.toggle('hidden', !!hide); };
+  side(S.prefs.sideHidden);
+  $('#sideBtn').onclick = () => { side(!S.prefs.sideHidden); save(); };
   const tools = () => {
     $('#sideTools').classList.toggle('hidden', !!S.prefs.toolsHidden);
     $('#toolsToggle').classList.toggle('closed', !!S.prefs.toolsHidden);
@@ -3093,7 +3149,7 @@ function bind() {
     if (e.detail === 1) openChat(item.dataset.id);
   };
 
-  $('#chatTitle').ondblclick = () => { if (cur()) startRename(cur().id); };
+  $('#chatTitle').ondblclick = () => { if (cur()) { side(false); startRename(cur().id); } };   // it is renamed in the list
   $('#ctxMeter').onclick = () => { if (cur()) manualCompact(cur(), ''); };
   $('#langBtn').onclick = async () => {   // one click to the next language of the interface (ES ⇄ EN)
     const codes = (S.cfg.languages || []).map(l => l.code);
