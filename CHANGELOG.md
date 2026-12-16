@@ -4,6 +4,8 @@ All notable changes to this project are listed here. Versions follow [semantic v
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-16
+
 ### Added
 - **Phonon voices** (Settings › Voice) for listening to the answers: 13 voices in Spanish of Spain from a tiny model (~75 MB) that runs on the CPU of this Mac, about 15 times faster than speech on a base M1. Accept its terms once at [gradium/phonon-40m-es](https://huggingface.co/gradium/phonon-40m-es).
 - **A voice from a recording** (Settings › Voice, Qwen3-TTS): 15 seconds of an audio or video file, from the second you choose, are cut and transcribed on this Mac and kept as a new voice, which notebooks can read with too. The oMLX server gets its transcript with it, so it copies the accent and tone of a real voice far better than a description (designed voices came out with a dubbed, exaggerated Latin American accent even when asked for Castilian Spanish). Use your own voice or that of someone who gave you permission.
@@ -164,7 +166,8 @@ All notable changes to this project are listed here. Versions follow [semantic v
 
 First public release.
 
-[Unreleased]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.7.0...HEAD
+[Unreleased]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.5.1...v1.6.0
 [1.5.1]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.5.0...v1.5.1
