@@ -39,8 +39,8 @@ Run your models on a Mac mini / Mac Studio with oMLX and use them from your lapt
 - **Features**: a sidebar button lists everything above with the switches each one needs and an example to try.
 - **Notebooks** (like NotebookLM): folders of books, documents, web pages and videos that the model searches and cites by source and page, with a summary of each source, an audio overview, and whole sources turned into audiobooks with chapters (Qwen3-TTS or Kokoro on the oMLX server).
 - **Telegram bot**: talk to the app from your phone with all its tools, voice notes and attachments, and choose the model (Settings › Telegram; while the app is open).
-- **Dictate**: a microphone button next to Send turns what you say into text on this Mac (Cohere Transcribe 2.0; needs ffmpeg).
-- **Listen to the answers**: a speaker button reads an answer aloud with a voice on this Mac: the Mac's own voices (instant), Kokoro (fast) or Qwen3-TTS (a voice of your own, slower).
+- **Dictate**: a microphone button next to Send (or the right ⌥ key pressed twice) turns what you say into text on this Mac, with its sound muted meanwhile; Enter sends it (Cohere Transcribe 2.0; needs ffmpeg).
+- **Listen to the answers**: a speaker button reads an answer aloud with a voice on this Mac: the Mac's own voices (instant), Phonon (Spanish of Spain, very fast), Kokoro (fast) or Qwen3-TTS (a voice of your own, slower).
 - **Models that see the browser**: a local model with vision can look at the page in the side browser (charts, dashboards), not only read its text.
 - **Nothing lost if the power goes**: a cut answer can be continued, a cut task waits in the pending bar, and a translation resumes from the last chunk it finished.
 - **Model management**: load and unload models, see memory use, and search and download MLX models from Hugging Face onto the server.

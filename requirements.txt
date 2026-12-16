@@ -11,6 +11,7 @@ yfinance>=1.0
 matplotlib>=3.8
 yt-dlp>=2025.1
 mlx-audio>=0.6.10; platform_machine == "arm64"
+ptts>=0.9   # Phonon voices (Spanish of Spain), on the CPU
 # Kokoro voices: text to phonemes (espeak-ng for Spanish and others, spaCy for English)
 misaki>=0.9.4; platform_machine == "arm64"
 phonemizer-fork>=3.3; platform_machine == "arm64"

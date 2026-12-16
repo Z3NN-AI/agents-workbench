@@ -39,8 +39,8 @@ Ejecuta tus modelos en un Mac mini / Mac Studio con oMLX y úsalos desde el port
 - **Funciones**: un botón en la barra lateral muestra todo lo anterior con los interruptores que necesita cada cosa y un ejemplo para probar.
 - **Cuadernos** (como NotebookLM): carpetas de libros, documentos, webs y vídeos en las que el modelo busca y responde citando fuente y página, con un resumen de cada fuente, un resumen en audio y fuentes enteras convertidas en audiolibros con capítulos (Qwen3-TTS o Kokoro en el servidor oMLX).
 - **Bot de Telegram**: habla con la app desde el móvil con todas sus herramientas, notas de voz y adjuntos, y elige el modelo (Ajustes › Telegram; mientras la app esté abierta).
-- **Dictar**: un botón de micrófono junto a Enviar convierte lo que dices en texto en este Mac (Cohere Transcribe 2.0; necesita ffmpeg).
-- **Escuchar las respuestas**: un botón de altavoz lee la respuesta en voz alta con una voz de este Mac: las voces del propio Mac (instantáneas), Kokoro (rápida) o Qwen3-TTS (una voz propia, más lenta).
+- **Dictar**: un botón de micrófono junto a Enviar (o la tecla ⌥ derecha pulsada dos veces) convierte lo que dices en texto en este Mac, con el sonido silenciado mientras tanto; Intro lo envía (Cohere Transcribe 2.0; necesita ffmpeg).
+- **Escuchar las respuestas**: un botón de altavoz lee la respuesta en voz alta con una voz de este Mac: las voces del propio Mac (instantáneas), Phonon (español de España, muy rápida), Kokoro (rápida) o Qwen3-TTS (una voz propia, más lenta).
 - **Modelos que ven el navegador**: un modelo local con visión puede mirar la página del navegador lateral (gráficos, paneles), no solo leer su texto.
 - **No se pierde el trabajo si se va la luz**: una respuesta cortada se puede continuar, una tarea cortada espera en la barra de pendientes y una traducción sigue desde el último trozo terminado.
 - **Gestión de modelos**: cargar y liberar modelos, ver la memoria, y buscar y descargar modelos MLX de Hugging Face en el servidor.

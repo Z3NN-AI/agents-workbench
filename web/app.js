@@ -1534,6 +1534,8 @@ function setSendMode(stop) {
 
 // edit = { idx, text, atts }: send an earlier question again (edited or not), removing everything from it on.
 async function send(edit) {
+  if (!edit && MIC.on) dictate();   // Enter while dictating: finish, and send all that was said
+  if (!edit && MIC.ending && !await MIC.ending) return;
   if (S.runs[S.currentId]) return;
   const input = $('#input');
   const text = edit ? edit.text : input.value.trim();
@@ -2331,6 +2333,11 @@ async function openVoices() {
       <textarea id="voiceDesc" class="field" rows="3"></textarea><small>${t('voice.descriptionHint')}</small></label>
     <div class="toolbar" style="margin:0"><button id="voiceMake" class="btn btn-accent">${icon('sparkles')} ${t('voice.make')}</button>
       <span id="voiceBusy" class="muted-txt"></span></div>
+    <div class="toolbar" style="margin:0"><button id="voiceRec" class="btn">${icon('file-audio')} ${t('voice.fromRec')}</button>
+      <span class="muted-txt">${t('voice.from')}</span><input id="voiceRecAt" class="field" type="number" min="0" value="0" style="width:90px">
+      <span id="voiceRecBusy" class="muted-txt"></span>
+      <input type="file" id="voiceRecFile" hidden accept="audio/*,video/*"></div>
+    <small class="muted-txt">${t('voice.recHint')}</small>
     <div id="voiceList"></div></div></div>`;
   $('#voiceEngine').onchange = async () => {
     await local('/tts/engine', { engine: $('#voiceEngine').value }).catch(e => toast(e.message, 'err'));
@@ -2341,6 +2348,21 @@ async function openVoices() {
   $('#voiceTry').onclick = () => playVoice('try');
   $('#voiceMake').onclick = async () => {
     await local('/tts/voices', { description: $('#voiceDesc').value, n: 4 }).catch(e => toast(e.message, 'err'));
+    loadVoices();
+  };
+  $('#voiceRec').onclick = () => $('#voiceRecFile').click();
+  $('#voiceRecFile').onchange = async e => {   // a real voice: some seconds of a recording, cut and transcribed here
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    $('#voiceRec').disabled = true;
+    $('#voiceRecBusy').innerHTML = `${icon('loader-2', 'spin')} ${t('voice.recMaking')}`; icons();
+    try {
+      const r = await local('/tts/voices/record', { filename: f.name, data: await readFile(f, 'url'),
+        start: +$('#voiceRecAt').value || 0, lang: document.documentElement.lang });
+      toast(t('voice.recDone', { n: r.n }), 'ok');
+    } catch (err) { toast(err.message, 'err'); }
+    $('#voiceRec').disabled = false; $('#voiceRecBusy').textContent = '';
     loadVoices();
   };
   $('#voiceList').onclick = async e => {
@@ -2376,7 +2398,7 @@ async function loadVoices(first) {
   $('#voiceMake').disabled = d.making;
   $('#voiceBusy').innerHTML = d.making ? `${icon('loader-2', 'spin')} ${t('voice.making')}` : d.error ? esc(d.error) : '';
   $('#voiceList').innerHTML = d.candidates.length ? d.candidates.slice().reverse().map(n => `<div class="job"><div class="job-head">
-      <span class="dot ${n === d.chosen ? 'on' : ''}"></span><span class="t">${t('voice.n', { n })}</span>
+      <span class="dot ${n === d.chosen ? 'on' : ''}"></span><span class="t">${d.labels?.[n] ? t('voice.recLabel', { n, name: esc(d.labels[n]) }) : t('voice.n', { n })}</span>
       ${n === d.chosen ? `<span class="badge">${t('voice.inUse')}</span>` : ''}</div>
       <div class="job-actions"><button class="btn btn-small" data-play="${n}">${icon(VOICE.playing === n ? 'square' : 'play')} ${t(VOICE.playing === n ? 'msg.stopListening' : 'voice.play')}</button>
       ${n === d.chosen ? '' : `<button class="btn btn-small" data-use="${n}">${icon('check')} ${t('voice.use')}</button>
@@ -2465,7 +2487,8 @@ async function loadNotebooks(first) {
   if (first || NB.data.some(working)) NB.timer = setTimeout(loadNotebooks, 2000);
 }
 
-const nbVoiceLabel = v => v.label === 'qwen.chosen' ? t('nb.vChosen') : v.label === 'qwen.n' ? t('nb.vQwen', { n: v.n })
+const nbVoiceLabel = v => v.label === 'qwen.chosen' ? t('nb.vChosen') : v.rec ? t('nb.vRec', { n: v.n, name: v.rec })
+  : v.label === 'qwen.n' ? t('nb.vQwen', { n: v.n })
   : v.label === 'kokoro' ? `${v.name} · Kokoro (${t('nb.vServer')})` : `${v.name} · ${t('nb.vMac')}`;
 const nbTime = s => s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round(s % 3600 / 60)} min` : `${Math.max(1, Math.round(s / 60))} min`;
 
@@ -2916,8 +2939,8 @@ function renderTrMini() {
 }
 
 // ---------- events ----------
-// ---------- dictation: press the microphone, speak (the text appears as you speak), press again; Cohere Transcribe 2.0 on this Mac ----------
-const MIC = { on: false, busy: false, base: '', timer: null };
+// ---------- dictation: press the microphone (or the right ⌥ twice), speak (the text appears as you speak), press again, or Enter to send it; Cohere Transcribe 2.0 on this Mac ----------
+const MIC = { on: false, busy: false, base: '', timer: null, ending: null };   // ending: the promise of micStop
 
 function micText(text) {   // what was in the box before, then what is being said
   const i = $('#input');
@@ -2936,22 +2959,46 @@ async function micPoll() {
 async function dictate() {
   const b = $('#micBtn'), i = $('#input');
   if (MIC.busy) return;
-  if (!MIC.on) {
-    try { await local('/mic/start', { lang: document.documentElement.lang }); } catch (e) { return toast(e.message, 'err'); }
-    MIC.on = true; MIC.base = i.value.trimEnd(); i.readOnly = true;
-    b.classList.add('rec'); b.title = t('composer.micStop');
-    micPoll();
-    return;
-  }
+  if (MIC.on) { MIC.ending = micStop(); return; }
+  MIC.busy = true;
+  try { await local('/mic/start', { lang: document.documentElement.lang }); } catch (e) { return toast(e.message, 'err'); } finally { MIC.busy = false; }
+  MIC.on = true; MIC.base = i.value.trimEnd(); i.readOnly = true; i.focus();   // so Enter sends it
+  b.classList.add('rec'); b.title = t('composer.micStop');
+  micPoll();
+}
+
+async function micStop() {   // false if it failed
+  const b = $('#micBtn'), i = $('#input');
+  let ok = false;
   MIC.on = false; MIC.busy = true; clearTimeout(MIC.timer); b.classList.remove('rec');
   b.innerHTML = icon('loader-2', 'spin'); icons();
   try {
     const { text } = await local('/mic/stop', {});
     micText(text);
     if (!text) toast(t('composer.micEmpty'));
+    ok = true;
   } catch (e) { toast(e.message, 'err'); }
   MIC.busy = false; i.readOnly = false; i.focus();
   b.innerHTML = icon('mic'); b.title = t('composer.mic'); icons();
+  MIC.ending = null;
+  return ok;
+}
+
+// The right ⌥ pressed twice quickly, alone (⌥2 = @ does not count), is the same as the microphone button.
+function bindMicKey() {
+  let down = 0, last = 0;
+  document.addEventListener('keydown', e => {
+    if (e.code !== 'AltRight') down = last = 0;
+    else if (!e.repeat) down = e.timeStamp;
+  });
+  document.addEventListener('keyup', e => {
+    if (e.code !== 'AltRight') return;
+    const tap = down && e.timeStamp - down < 300;
+    down = 0;
+    if (!tap) last = 0;
+    else if (last && e.timeStamp - last < 400) { last = 0; if (MIC.on || !S.modal) dictate(); }
+    else last = e.timeStamp;
+  });
 }
 
 function autosize() {
@@ -2978,6 +3025,7 @@ function bind() {
   $('#sendBtn').onclick = () => { const r = S.runs[S.currentId]; r ? r.abort.abort() : send(); };
   $('#micBtn').classList.toggle('hidden', !S.cfg.mic);
   $('#micBtn').onclick = dictate;
+  if (S.cfg.mic) bindMicKey();
   $('#fileInput').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
   $('#attachRow').onclick = e => {
     const b = e.target.closest('[data-rm]');

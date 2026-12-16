@@ -4,12 +4,14 @@ Each transcription runs in its own process, one at a time, so the memory is give
 The model (~1.6 GB) is downloaded from Hugging Face the first time.
 Dictation: the window's microphone button records the Mac's default input with ffmpeg until it is pressed again;
 meanwhile a process with the model loaded shows the text as it is said (each sentence is kept at a pause), and
-the recording is deleted at the end.
+the recording is deleted at the end. The Mac's sound is muted while it records, so a video or a podcast that is
+playing does not get into the text.
 Run as a script: python asr.py <audio file> <language or auto>  ->  JSON {text, segments: [{start, text}]}
                  python asr.py cues <audio file> <language or auto>  ->  JSON {cues: [{start, end, text}]}
                  (sentence by sentence, cut at the pauses: for subtitles)
                  python asr.py live <growing 16 kHz s16le file> <language or auto>  (dictation; see _live)
 """
+import atexit
 import json
 import os
 import platform
@@ -94,6 +96,25 @@ def mic_available():
     return available() and bool(_ffmpeg())
 
 
+_muted = False   # the Mac's sound was muted by the dictation (not by the user)
+
+
+def _mute():
+    """Mute the Mac's sound, unless it already is (or the output has no mute, e.g. some HDMI screens)."""
+    global _muted
+    r = subprocess.run(["osascript", "-e", "output muted of (get volume settings)"], capture_output=True, text=True)
+    if r.stdout.strip() == "false":
+        _muted = True
+        subprocess.run(["osascript", "-e", "set volume output muted true"], capture_output=True)
+
+
+def _unmute():
+    global _muted
+    if _muted:
+        subprocess.run(["osascript", "-e", "set volume output muted false"], capture_output=True)
+        _muted = False
+
+
 def mic_start(language=None):
     """Start recording the Mac's microphone (the default input) until mic_stop; a process with the model loaded
     turns it into text as it is said (mic_state)."""
@@ -102,6 +123,7 @@ def mic_start(language=None):
     lang = (language or "").lower()[:2]
     d = Path(tempfile.mkdtemp(prefix="omlx-mic-"))
     pcm = d / "voice.pcm"   # raw 16 kHz mono, readable while it grows
+    _mute()
     rec = subprocess.Popen([_ffmpeg(), "-hide_banner", "-loglevel", "error", "-f", "avfoundation", "-i", ":default",
                             "-ac", "1", "-ar", "16000", "-flush_packets", "1", "-f", "s16le", str(pcm)],   # written at once
                            stdin=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -147,6 +169,7 @@ def mic_stop():
         _mic["rec"].communicate(b"q", timeout=10)   # ffmpeg writes what it still has
     except subprocess.TimeoutExpired:
         _mic["rec"].kill()
+    _unmute()   # now, not when the text is ready
     _mic["live"].stdin.close()   # the live process transcribes the rest and ends
     _mic["thread"].join(timeout=120)
     text, error = " ".join(_mic["done"]).strip(), _mic["error"]
@@ -164,6 +187,10 @@ def mic_cancel():
                 proc.kill()
         shutil.rmtree(_mic["dir"], ignore_errors=True)
     _mic = None
+    _unmute()
+
+
+atexit.register(mic_cancel)   # never leave the Mac muted
 
 
 def _speech_end(audio, rate=16000):
@@ -171,12 +198,14 @@ def _speech_end(audio, rate=16000):
     import numpy as np
     frame = rate // 10
     n = len(audio) // frame
-    if n < 10:
+    if not n:
         return None
     rms = np.sqrt((audio[:n * frame].reshape(n, frame) ** 2).mean(axis=1))
     speech = rms > max(0.006, 0.1 * np.percentile(rms, 95))   # 20 dB under the voice, and above a quiet room
-    if not speech.any():
+    if not speech.any():   # checked however short it is: from silence the model makes up a "Thank you."
         return -1
+    if n < 10:
+        return None
     last = int(np.nonzero(speech)[0][-1])
     return (last + 3) * frame if n - 1 - last >= 8 else None
 

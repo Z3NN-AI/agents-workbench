@@ -4,6 +4,14 @@ All notable changes to this project are listed here. Versions follow [semantic v
 
 ## [Unreleased]
 
+### Added
+- **Phonon voices** (Settings › Voice) for listening to the answers: 13 voices in Spanish of Spain from a tiny model (~75 MB) that runs on the CPU of this Mac, about 15 times faster than speech on a base M1. Accept its terms once at [gradium/phonon-40m-es](https://huggingface.co/gradium/phonon-40m-es).
+- **A voice from a recording** (Settings › Voice, Qwen3-TTS): 15 seconds of an audio or video file, from the second you choose, are cut and transcribed on this Mac and kept as a new voice, which notebooks can read with too. The oMLX server gets its transcript with it, so it copies the accent and tone of a real voice far better than a description (designed voices came out with a dubbed, exaggerated Latin American accent even when asked for Castilian Spanish). Use your own voice or that of someone who gave you permission.
+
+### Changed
+- Dictation mutes the Mac's sound while it listens, so a video or a podcast that is playing no longer gets into the text; the sound comes back as soon as it stops. Enter finishes the dictation and sends it, and pressing the right ⌥ key twice does the same as the microphone button. It no longer adds a made-up "Thank you." when it is stopped in silence.
+- Audiobooks use the smaller Qwen3-TTS Base on the oMLX server when it has both: on an M4 the 0.6B reads about 2.2 times faster than speech against 1.6 for the 1.7B (a 10-hour book in about 4.5 hours instead of 6), and a cloned voice sounds just as good.
+
 ## [1.7.0] - 2026-12-13
 
 ### Changed

@@ -33,7 +33,8 @@ def setup(client_fn):
 
 # ---------- voices ----------
 def _server_models(client):
-    """{'qwen': id, 'kokoro': id} of the voice models on the oMLX server (the bigger Qwen3-TTS Base first)."""
+    """{'qwen': id, 'kokoro': id} of the voice models on the oMLX server (the smaller Qwen3-TTS Base first: on an
+    M4 the 0.6B reads about 2.2x faster than speech against 1.6x for the 1.7B, and clones a voice just as well)."""
     if not client:
         return {}
     try:
@@ -42,7 +43,7 @@ def _server_models(client):
     except Exception:
         return {}
     out = {}
-    for m in sorted(models, key=lambda m: -(m.get("estimated_size") or 0)):
+    for m in sorted(models, key=lambda m: m.get("estimated_size") or 0):
         kind = f"{m.get('config_model_type') or ''} {m['id']}".lower()   # oMLX does not always know the type
         if ("qwen3_tts" in kind or "qwen3-tts" in kind) and "base" in kind:
             out.setdefault("qwen", m["id"])
@@ -61,7 +62,7 @@ def voices(lang):
         if (tts.VOICES / "voice.wav").exists():
             out.append({"id": "qwen:chosen", "label": "qwen.chosen"})
         nums = sorted(int(f.stem) for f in (tts.VOICES / "candidates").glob("*.wav") if f.stem.isdigit())
-        out += [{"id": f"qwen:{n}", "label": "qwen.n", "n": n} for n in nums]
+        out += [{"id": f"qwen:{n}", "label": "qwen.n", "n": n, "rec": tts._rec(n).get("label")} for n in nums]
     if "kokoro" in server:
         out += [{"id": f"kokoro:{v}", "label": "kokoro", "name": v}
                 for v in tts.KOKORO_VOICES.get(lang) or tts.KOKORO_VOICES["en"]]
@@ -84,7 +85,7 @@ def _speak(client, voice, text, lang):
         ref = tts.VOICES / ("voice.wav" if name == "chosen" else f"candidates/{name}.wav")
         if not ref.exists():
             raise RuntimeError("that voice no longer exists: choose another one")
-        body.update(ref_audio=base64.b64encode(ref.read_bytes()).decode(), ref_text=tts.SAMPLE,
+        body.update(ref_audio=base64.b64encode(ref.read_bytes()).decode(), ref_text=tts.ref_text(name),
                     language=tts.LANGUAGES.get((lang or "")[:2], "auto"))
     else:
         body.update(voice=name, language=name[:1])

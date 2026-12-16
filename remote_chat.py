@@ -502,6 +502,13 @@ class Handler(BaseHTTPRequestHandler):
                 if len(parts) == 3 and method == "POST":
                     req = self.json_body()
                     tts.make_voices(req.get("description"), min(int(req.get("n") or 4), 8))
+                if parts[3:] == ["record"] and method == "POST":   # a real voice from a recording
+                    req = self.json_body()
+                    try:
+                        return self.send_json({"n": tts.add_recording(req.get("data"), req.get("filename"),
+                                                                      req.get("start"), req.get("lang") or "es")})
+                    except (ValueError, RuntimeError) as e:
+                        return self.send_json({"error": {"message": str(e)}}, 400)
                 if len(parts) == 5 and parts[4] == "delete" and method == "POST":   # to the Trash
                     req = self.json_body()
                     try:
@@ -900,6 +907,7 @@ def main():
     window = webview.create_window(APP_NAME, url, width=1280, height=860, min_size=(820, 560),
                                    background_color="#0f1115", text_select=True)   # text can be selected and copied
     window.events.closing += _quiet_mupdf
+    window.events.closing += asr.mic_cancel   # closed while dictating: the Mac's sound comes back
     window.events.shown += lambda: no_suspend(window)
     webview.start()
 

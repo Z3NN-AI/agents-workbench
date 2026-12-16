@@ -1,6 +1,7 @@
 """Text to speech on this Mac: the answers can be listened to.
 
-Three engines, chosen in Settings › Voice: the Mac's own voices (`say`, instant), Kokoro (a small MLX model, several
+Four engines, chosen in Settings › Voice: the Mac's own voices (`say`, instant), Phonon (a tiny model on the CPU,
+Spanish of Spain only, ~15x faster than speech on a base M1, voices of its catalog), Kokoro (a small MLX model, several
 times faster than speech, ~340 MB) and Qwen3-TTS (MLX, more expressive and with a voice of your own, but slower than
 speech on a base M1).
 With Qwen3-TTS the voice is chosen once and then kept: Qwen3-TTS VoiceDesign makes candidate voices from a description in
@@ -33,6 +34,9 @@ import asr
 DESIGN_MODEL = "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-4bit"
 BASE_MODEL = "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit"
 KOKORO_MODEL = "mlx-community/Kokoro-82M-bf16"
+PHONON_MODEL = "hf://gradium/phonon-40m-es"   # gated: accept its terms on Hugging Face once
+PHONON_VOICES = ["Nerea", "Alicia", "Celia", "Alba", "Noa", "Lucía-Sol", "Candela",   # Spanish of Spain
+                 "Guillermo", "Iker", "Nuno", "Marcos", "Borja", "Izan"]
 KOKORO_VOICES = {"es": ["ef_dora", "em_alex", "em_santa"], "fr": ["ff_siwis"], "it": ["if_sara", "im_nicola"],
                  "pt": ["pf_dora", "pm_alex", "pm_santa"],
                  "en": ["af_heart", "af_bella", "af_nicole", "am_michael", "am_fenrir", "bf_emma", "bm_george"]}
@@ -70,7 +74,8 @@ def _vsave(**kw):
 
 def engines():
     mlx = asr.available()
-    return ["system"] + (["kokoro"] if mlx and importlib.util.find_spec("misaki") else []) + (["qwen"] if mlx else [])
+    return (["system"] + (["phonon"] if importlib.util.find_spec("ptts") else [])
+            + (["kokoro"] if mlx and importlib.util.find_spec("misaki") else []) + (["qwen"] if mlx else []))
 
 
 def _engine():
@@ -92,6 +97,8 @@ def _system_voices():
 
 
 def _options(engine, lang):
+    if engine == "phonon":
+        return PHONON_VOICES
     if engine == "kokoro":
         return KOKORO_VOICES.get(lang) or KOKORO_VOICES["en"]
     names = [n for n, loc in _system_voices() if loc.startswith(lang + "_")] or [n for n, _ in _system_voices()]
@@ -110,10 +117,11 @@ def voices(lang=""):
     nums = sorted(int(f.stem) for f in (VOICES / "candidates").glob("*.wav") if f.stem.isdigit())
     st = _vstate()
     return {"candidates": nums, "chosen": st.get("chosen") if (VOICES / "voice.wav").exists() else None,
+            "labels": {n: _rec(n)["label"] for n in nums if _rec(n).get("label")},   # voices from a recording
             "description": st.get("description") or DESCRIPTION, "making": _making["busy"], "error": _making["error"],
             "engine": _engine(), "engines": engines(),
-            "options": {e: _options(e, lang) for e in ("system", "kokoro")},
-            "picked": {e: _voice(e, lang) for e in ("system", "kokoro")}}
+            "options": {e: _options(e, lang) for e in ("system", "phonon", "kokoro")},
+            "picked": {e: _voice(e, lang) for e in ("system", "phonon", "kokoro")}}
 
 
 def set_engine(engine, voice=None):
@@ -195,7 +203,7 @@ def candidate(n):
 
 
 def delete_voice(n):
-    """A designed voice to the Trash (not the one in use)."""
+    """A voice to the Trash (not the one in use)."""
     f = VOICES / "candidates" / f"{int(n)}.wav"
     if not f.exists():
         raise ValueError("that voice does not exist")
@@ -203,6 +211,59 @@ def delete_voice(n):
         raise ValueError("it is the voice in use: choose another one first")
     import workspace
     workspace._trash(f)
+    if f.with_suffix(".json").exists():
+        workspace._trash(f.with_suffix(".json"))
+
+
+REC_SECONDS = 15   # of a recording, to clone a real voice (Qwen3-TTS wants a few seconds, not minutes)
+
+
+def add_recording(data_url, filename, start=0, lang="es"):
+    """A real voice from a recording (audio or video): REC_SECONDS of it from `start`, kept as a new voice next to
+    the designed ones. Its words are transcribed, because the oMLX server clones better (accent and tone) when it
+    knows what the recording says."""
+    import base64
+    import wave
+    import asr
+    if not asr.available():
+        raise ValueError("the recording has to be transcribed and this Mac has no transcription model")
+    ffmpeg = next((p for p in ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg") if Path(p).exists()),
+                  shutil.which("ffmpeg"))
+    if not ffmpeg:
+        raise ValueError("ffmpeg is needed to cut the recording (brew install ffmpeg)")
+    n = max([int(f.stem) for f in (VOICES / "candidates").glob("*.wav") if f.stem.isdigit()] or [0]) + 1
+    out = VOICES / "candidates" / f"{n}.wav"
+    with tempfile.TemporaryDirectory() as d:
+        src = Path(d) / f"in{Path(str(filename or '')).suffix or '.bin'}"
+        src.write_bytes(base64.b64decode(str(data_url or "").split(",", 1)[-1]))
+        clip = Path(d) / "clip.wav"
+        r = subprocess.run([ffmpeg, "-loglevel", "error", "-y", "-ss", str(max(0, float(start or 0))), "-t",
+                            str(REC_SECONDS), "-i", str(src), "-vn", "-ac", "1", "-ar", "24000", str(clip)],
+                           capture_output=True, text=True)
+        if r.returncode or not clip.exists():
+            raise ValueError(f"the recording could not be read: {r.stderr.strip()[-200:]}")
+        with wave.open(str(clip)) as w:
+            if w.getnframes() / w.getframerate() < 5:
+                raise ValueError("there are less than 5 seconds of recording from that second on")
+        text = (asr.transcribe(clip, lang).get("text") or "").strip()
+        if not text:
+            raise ValueError("no speech was heard in those seconds: choose another moment of the recording")
+        shutil.copy(clip, out)
+    out.with_suffix(".json").write_text(json.dumps({"label": Path(str(filename)).stem[:40], "text": text},
+                                                   ensure_ascii=False))
+    return n
+
+
+def _rec(n):
+    try:
+        return json.loads((VOICES / "candidates" / f"{int(n)}.json").read_text())
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def ref_text(name):
+    """What a voice's recording says: the sample sentence for a designed voice, its transcript for a real one."""
+    return _rec(_vstate().get("chosen") if name == "chosen" else name).get("text") or SAMPLE
 
 
 def choose(n):
@@ -373,6 +434,15 @@ def _speak(out_dir, language, engine, voice):
     if engine == "system":
         def make(t, path):
             return _say(t, voice, path)
+    elif engine == "phonon":
+        import ptts   # Phonon (Gradium): ~75 MB, on the CPU; about 15x faster than speech on a base M1
+        model = ptts.TTS(PHONON_MODEL, lang="es", quant="q8", device="cpu")
+
+        def make(t, path):
+            tmp = Path(path).with_suffix(".tmp.wav")
+            secs = model.save(str(tmp), t, voice=voice)
+            tmp.rename(path)
+            return secs
     elif engine == "kokoro":
         from mlx_audio.tts.utils import load_model
         model = load_model(KOKORO_MODEL)
