@@ -27,8 +27,10 @@ TOOLS = [
             "required": ["query"]}}},
     {"type": "function", "function": {
         "name": "video_download",
-        "description": "Download a video (YouTube and most video sites) into the workspace: the whole video as MP4 "
-                       "(up to 1080p) or only its audio as MP3. Only for videos the user may download.",
+        "description": "Download the video of a link into the workspace: the whole video as MP4 (up to 1080p) or only its "
+                       "audio as MP3. Works with YouTube, X (Twitter), Instagram, TikTok, Facebook, Vimeo and most "
+                       "sites. Give it the address of the post or page as it is: no direct link to the file is needed, "
+                       "nor opening the page first. Only for videos the user may download.",
         "parameters": {"type": "object", "properties": {
             "url": {"type": "string", "description": "Address of the video."},
             "kind": {"type": "string", "enum": ["video", "audio"], "description": "Default video."},

@@ -307,7 +307,7 @@ const FEATURES = [
 ];
 
 // The group of tools on demand that a feature uses: "Try" sends it with the example.
-const FEATURE_GROUP = { card: 'cards', chart: 'charts', decide: 'decisions', videosearch: 'videos', videodl: 'videos', transcript: 'videos',
+const FEATURE_GROUP = { card: 'cards', chart: 'charts', decide: 'decisions',
   transcribe: 'videos', images: 'images' };
 
 function openFeatures() {
@@ -613,7 +613,7 @@ async function runWorker(args, run, el) {
   const box = subAgentEl({ model: worker, messages: [] });
   el.open = true; el.appendChild(box); el._sub = box; icons();
   const tiny = isTiny(worker);
-  const sub = { chatId: run.chatId, abort: run.abort, row: run.row, body: $('.body', box), skills: run.skills, worker: true, tiny, groups: [],
+  const sub = { chatId: run.chatId, abort: run.abort, row: run.row, body: $('.body', box), skills: run.skills, worker: true, tiny, groups: groupsInText(String(args.task || '')),
     prefs: { ...structuredClone(run.prefs), model: worker, coord: false, research: false, think: 'auto', budget: null,
       web: run.prefs.web || run.prefs.research, files: run.prefs.files || run.prefs.research } };
   const rounds = tiny ? TINY_ROUNDS : WORKER_ROUNDS;
@@ -656,8 +656,8 @@ async function runWorker(args, run, el) {
 // calculator, quotes, browser, skills, MCP) are always there; the rest come in groups that the model loads with
 // use_tools when a task needs one, and they stay for the rest of the conversation. A call to a tool of a group that
 // is not loaded loads it too (a skill may name the tool), and "Try" in Features loads the group it shows.
-// video_search is an everyday one: asked for "the most viewed interviews", the model never thought of loading a group.
-const isVideoSearch = x => x.function.name === 'video_search';
+// The video tools are everyday ones: asked to download a link, small models never thought of loading a group and said,
+// again and again, that they had no tool for it.
 const TOOL_GROUPS = {
   charts: [p => p.files ? S.cfg.chart_tools || [] : [], 'bar and line charts (PNG) from figures'],
   cards: [p => [...(p.web ? S.cfg.card_tools || [] : []), ...(p.files ? S.cfg.datacard_tools || [] : [])],
@@ -665,12 +665,23 @@ const TOOL_GROUPS = {
   animations: [p => p.files ? S.cfg.animation_tools || [] : [], 'explainer animations rendered to MP4; subtitles burned into videos'],
   notebooks: [p => p.files ? S.cfg.notebook_tools || [] : [],
     "the user's notebooks of books and documents: search them with page citations, add sources, audio overviews"],
-  videos: [p => [...(p.web ? (S.cfg.video_tools || []).filter(x => !isVideoSearch(x)) : []), ...(p.files ? S.cfg.asr_tools || [] : [])],
-    'download a video or its audio, video transcripts, transcribe audio files'],
+  videos: [p => p.files ? S.cfg.asr_tools || [] : [], 'transcribe an audio or video file of the workspace'],
   images: [p => p.files && S.cfg.images ? S.cfg.image_tools || [] : [], 'pictures made with Image Playground'],
   decisions: [p => decisionTools(p), 'yes/no, choice or scale decisions with probabilities over many texts, PDF pages, photos or video frames'],
   mine: [p => p.web || p.files ? S.cfg.plugin_tools || [] : [], "the user's own tools"],
 };
+// Small models do not think of loading a group either: they say they cannot, or make do with another tool. What the
+// user writes (Spanish or English) loads it for them.
+const GROUP_WORDS = {
+  charts: /gr[aá]fic[ao]s?\b|\bcharts?\b|\bgraphs?\b|\bplot\b/i,
+  cards: /\btarjetas?\b|\bfichas?\b|\bcards?\b/i,
+  animations: /\banima|subt[ií]tul|subtitle/i,
+  notebooks: /\bcuadernos?\b|\bnotebooks?\b|audiolibro|audiobook/i,
+  videos: /transcri|notas? de voz|voice (memo|note)/i,
+  images: /\b(dib[uú]ja|draw\b)|\b(crea|haz|genera|p[ií]nta|create|make|generate)\S*\s.{0,40}(imagen|dibujo|ilustraci|image|picture|drawing)/i,
+  decisions: /clasif|classif|probabilidad|probabilit/i,
+};
+const groupsInText = s => Object.keys(GROUP_WORDS).filter(g => GROUP_WORDS[g].test(s));
 const groupTools = (g, p) => TOOL_GROUPS[g][0](p.research ? { ...p, web: true, files: true } : p);
 const groupsFor = p => Object.keys(TOOL_GROUPS).filter(g => groupTools(g, p).length);
 const groupOf = (name, p) => groupsFor(p).find(g => toolNames(groupTools(g, p)).has(name));
@@ -711,7 +722,7 @@ function activeTools(prefs = S.prefs, groups = []) {
   const tools = prefs.web && up ? [...WEB_TOOLS] : [];
   tools.push(...(S.cfg.calc_tools || []));   // exact sums, always
   if (prefs.web) tools.push(...(S.cfg.quote_tools || []), ...(S.cfg.history_tools || []),   // market data from Yahoo Finance
-    ...(S.cfg.video_tools || []).filter(isVideoSearch));
+    ...(S.cfg.video_tools || []));
   if (prefs.files) tools.push(...(S.cfg.file_tools || []));
   const seen = info(prefs.model);
   if (prefs.files && (seen.model_type === 'vlm' || seen.vision)) tools.push(...(S.cfg.pdf_look_tools || []));   // a PDF page as a picture
@@ -1808,6 +1819,8 @@ async function runTurn(c, prefs) {
   const group = assistantRow(prefs.model);
   const run = { chatId: c.id, abort: new AbortController(), prefs: structuredClone(prefs), skills: [...S.skills],
     start: c.messages.length, row: group.row, body: group.body, groups: (c.toolGroups ||= []) };
+  const asked = c.messages[c.messages.length - 1];
+  if (asked?.role === 'user') run.groups.push(...groupsInText(plainText(asked.content)).filter(g => !run.groups.includes(g)));
   S.runs[c.id] = run;
   local('/awake', { on: true }).catch(() => {});   // the Mac does not doze off or pause the app while it works
   stick = true;

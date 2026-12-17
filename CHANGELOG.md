@@ -4,6 +4,12 @@ All notable changes to this project are listed here. Versions follow [semantic v
 
 ## [Unreleased]
 
+## [1.9.1] - 2026-12-17
+
+### Fixed
+- Asked to download the video of a link, small models answered that they had no tool for it, however much you insisted: since 1.6 the tool was in a group they had to load first, and they did not think of it. Downloading videos and getting their transcripts are now always there with Web on, and the tool says it works with posts of X, Instagram, TikTok and others.
+- The same happened with charts, cards, transcriptions, images, animations and subtitles, notebooks and classifying: now their tools come with a message that mentions them, in Spanish or English.
+
 ## [1.9.0] - 2026-12-17
 
 ### Added
@@ -178,7 +184,8 @@ All notable changes to this project are listed here. Versions follow [semantic v
 
 First public release.
 
-[Unreleased]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.9.0...HEAD
+[Unreleased]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.9.1...HEAD
+[1.9.1]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.9.0...v1.9.1
 [1.9.0]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.6.0...v1.7.0
