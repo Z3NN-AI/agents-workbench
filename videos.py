@@ -1,17 +1,30 @@
-"""Videos with yt-dlp (YouTube and many other sites): download the video or only its audio into the workspace,
+"""Videos with yt-dlp (YouTube and many other sites): search YouTube, download the video or only its audio into the workspace,
 or get its transcript from the subtitles (the author's or the automatic ones) as a Markdown file.
 """
 import re
 import shutil
 import subprocess
 import tempfile
+from datetime import date
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote_plus, urlparse
 
 import asr
 import workspace
 
+SINCE = {"week": "EgQIAxAB", "month": "EgQIBBAB", "year": "EgQIBRAB"}   # YouTube's own filters (videos only)
 TOOLS = [
+    {"type": "function", "function": {
+        "name": "video_search",
+        "description": "Search YouTube: title, channel, length, views, approximate date and address of each video. Use "
+                       "it, not web_search, to find videos, interviews, talks or tutorials, or which is the most viewed. It says nothing of what a video contains beyond its "
+                       "title (which YouTube may translate into English): to know that, get its video_transcript.",
+        "parameters": {"type": "object", "properties": {
+            "query": {"type": "string", "description": "What to look for, as typed in YouTube."},
+            "since": {"type": "string", "enum": list(SINCE), "description": "Only videos of the last week, month or "
+                                                                           "year. Default: any date."},
+            "count": {"type": "integer", "description": "Videos to return, 1-30. Default 10."}},
+            "required": ["query"]}}},
     {"type": "function", "function": {
         "name": "video_download",
         "description": "Download a video (YouTube and most video sites) into the workspace: the whole video as MP4 "
@@ -64,6 +77,8 @@ def run(name, root, args):
     import yt_dlp   # only when it is used
     url = str(args.get("url") or "").strip()
     try:
+        if name == "video_search":
+            return search(yt_dlp, str(args.get("query") or "").strip(), args.get("since"), int(args.get("count") or 10))
         if name != "transcribe_audio":
             _check(url)
         if name == "transcribe_audio":
@@ -76,6 +91,25 @@ def run(name, root, args):
         return f"Error: {re.sub(r'^ERROR: ', '', str(e))}"
     except (ValueError, OSError, RuntimeError, subprocess.TimeoutExpired) as e:
         return f"Error: {e}"
+
+
+def search(yt_dlp, query, since=None, count=10):
+    if not query:
+        raise ValueError("say what to look for")
+    opts = {"quiet": True, "no_warnings": True, "extract_flat": True, "playlistend": max(1, min(count, 30)),
+            "extractor_args": {"youtubetab": {"approximate_date": [""]}}}
+    with yt_dlp.YoutubeDL(opts) as y:
+        info = y.extract_info(f"https://www.youtube.com/results?search_query={quote_plus(query)}"
+                              f"&sp={SINCE.get(since, 'EgIQAQ%3D%3D')}", download=False)
+    lines = []
+    for n, v in enumerate(info.get("entries") or [], 1):
+        when = v.get("timestamp") and date.fromtimestamp(v["timestamp"])   # YouTube only says "3 weeks ago", "2 years ago"
+        age = (date.today() - when).days if when else 0
+        when = "date unknown" if not when else f"about {when:%Y}" if age > 360 else f"about {when:%Y-%m}" if age > 27 else f"about {when}"
+        views = f"{v['view_count']:,} views" if v.get("view_count") is not None else "views unknown"
+        length = _duration(v["duration"]) if v.get("duration") else "live or length unknown"
+        lines.append(f"{n}. {v.get('title')}\n   {v.get('channel') or '?'} · {length} · {views} · {when}\n   {v['url']}")
+    return "\n".join(lines) or "No videos found: try other words" + (" or a longer period." if since else ".")
 
 
 def download(yt_dlp, folder, url, audio, sub=None):

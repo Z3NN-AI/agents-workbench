@@ -56,7 +56,7 @@ import videos
 import workspace
 
 APP_NAME = "Agents Workbench"
-VERSION = "1.8.0"
+VERSION = "1.9.0"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 DATA = Path.home() / "Library" / "Application Support" / "oMLX Remote Chat"   # the app's first name: existing data stays put
@@ -105,6 +105,13 @@ def load_config():
     omlx = make_client(cfg.get("url"), cfg.get("api_key")) if cfg.get("url") else None
     providers.PROVIDERS["apple"]["base"] = (cfg.get("apple_url") or "http://127.0.0.1:1976").rstrip("/") + "/v1"
     providers.forget("apple")
+    for p in providers.SERVERS:
+        if cfg.get(f"{p}_url"):
+            providers.PROVIDERS[p]["base"] = server_base(cfg[f"{p}_url"])
+
+
+def server_base(url):
+    return url.strip().rstrip("/").removesuffix("/v1")
 
 
 FM_URL = "http://127.0.0.1:1976"
@@ -147,6 +154,9 @@ def saved_keys():
     keys = {p: k for p, k in (cfg.get("providers") or {}).items() if k and p in providers.PROVIDERS}
     if shutil.which("fm") or cfg.get("apple_url"):  # Apple's models need no key, only `fm serve`
         keys["apple"] = "local"
+    for p in providers.SERVERS:   # Ollama and LM Studio: only an address
+        if cfg.get(f"{p}_url"):
+            keys[p] = "local"
     return keys
 
 
@@ -164,6 +174,7 @@ def public_config():
                           "local": bool(v.get("local"))}
                       for p, v in providers.PROVIDERS.items() if not v.get("local") or p in keys},
         "apple_url": cfg.get("apple_url") or "http://127.0.0.1:1976",
+        "servers": {p: {"name": providers.PROVIDERS[p]["name"], "url": cfg.get(f"{p}_url", "")} for p in providers.SERVERS},
         "browser": browser.available(), "browser_tools": browser.TOOLS, "look_tools": browser.LOOK_TOOLS,
         "has_api_key": bool(cfg.get("api_key")), "ssh_host": cfg.get("ssh_host", ""),
         "ssh_user": cfg.get("ssh_user", ""), "has_ssh_password": bool(cfg.get("ssh_password")),
@@ -628,6 +639,7 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/local/skills"):
             return self.skills(method, path)
         if path == "/local/browser":
+            browser.lang = q.get("lang") or browser.lang
             return self.send_json(browser.state())
         if path == "/local/browser/show" and method == "POST":
             return self.send_json(browser.show(bool(self.json_body().get("open"))))
@@ -655,6 +667,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(cloud_models(refresh=q.get("refresh") == "1"))
         if path == "/local/providers/test" and method == "POST":
             req = self.json_body()
+            if req.get("provider") in providers.SERVERS:
+                return self.send_json(providers.test_server(req["provider"], server_base(req.get("url", ""))))
             key = req.get("api_key") or saved_keys().get(req.get("provider"))
             if req.get("provider") not in providers.PROVIDERS or not key:
                 return self.send_json({"ok": False, "error": "no key"})
@@ -723,6 +737,8 @@ class Handler(BaseHTTPRequestHandler):
             pass  # the UI cancelled (stop button)
         except Exception as e:  # provider errors are shown to the user
             msg = providers._short(e)
+            if provider in providers.SERVERS and isinstance(e, httpx.ConnectError):
+                msg = f"{providers.PROVIDERS[provider]['name']} is not responding at {providers.PROVIDERS[provider]['base']}. Is it open?"
             try:
                 if started:
                     write(providers._sse({"error": {"message": msg}}))
@@ -929,7 +945,7 @@ def main():
     window.events.closing += asr.mic_cancel   # closed while dictating: the Mac's sound comes back
     window.events.shown += lambda: no_suspend(window)
     window.events.shown += lambda: plain_titlebar(window)
-    webview.start()
+    webview.start(private_mode=False)   # private mode wipes every cookie at each start: the side browser's logins too
 
 
 def _quiet_mupdf():

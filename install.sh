@@ -12,10 +12,16 @@ OLD_APP="$APPS/oMLX Remote Chat.app"   # the app's first name
 VERSION="$(sed -n 's/^VERSION = "\(.*\)"/\1/p' remote_chat.py)"
 
 if [ "$(uname)" != "Darwin" ]; then echo "Agents Workbench only runs on macOS."; exit 1; fi
+OS="$(sw_vers -productVersion)"
+if [ "$(uname -m)" = "arm64" ] && [ "${OS%%.*}" -lt 14 ]; then   # MLX (voices and transcription) does not exist for older ones
+  echo "On a Mac with Apple silicon, Agents Workbench needs macOS 14 or newer (this one has $OS)."; exit 1
+fi
 
 if command -v uv >/dev/null 2>&1; then
   echo "→ Creating the virtual environment with uv…"
-  uv venv --quiet --allow-existing .venv
+  # Python 3.13: with the Mac's own one (3.9) or a very new one, some dependencies do not install
+  .venv/bin/python -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null \
+    || uv venv --quiet --allow-existing --python 3.13 .venv
   uv pip install --quiet --python .venv/bin/python -r requirements.txt
 else
   PY="$(command -v python3 || true)"
@@ -29,7 +35,8 @@ else
 fi
 
 # Image Playground helper (Swift). Optional: without it the app works, just without create_image.
-if command -v swiftc >/dev/null 2>&1; then
+# (without the command line tools, swiftc is only a stub that opens a window asking to install them)
+if xcode-select -p >/dev/null 2>&1 && command -v swiftc >/dev/null 2>&1; then
   echo "→ Building the image helper…"
   helper/build.sh >/dev/null 2>&1 && echo "  ✓ Image Playground helper ready" || echo "  (could not build the image helper; images will not be available)"
   helper/build_photos.sh >/dev/null 2>&1 && echo "  ✓ Photos helper ready" || echo "  (could not build the Photos helper; decide will not read the Photos app)"
@@ -70,3 +77,6 @@ touch "$APP"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" 2>/dev/null || true
 
 echo "✓ Installed in $APPS. Open “Agents Workbench” from there, Launchpad or Spotlight."
+if ! PATH="$PATH:/opt/homebrew/bin:/usr/local/bin" command -v ffmpeg >/dev/null 2>&1; then
+  echo "  Optional: dictation, videos and audiobooks need ffmpeg (with Homebrew: brew install ffmpeg)."
+fi

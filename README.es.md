@@ -18,6 +18,7 @@ Ejecuta tus modelos en un Mac mini / Mac Studio con oMLX y úsalos desde el port
 - **También modelos en la nube** (opcional): añade una API key de Claude (Anthropic), ChatGPT (OpenAI), DeepSeek o Gemini y sus modelos aparecen en el mismo selector, con niveles de razonamiento, imágenes, archivos, skills y carpeta de trabajo. Claude se usa con el SDK oficial de Anthropic. Cada proveedor te cobra lo que uses, y esas conversaciones se envían a sus servidores. La búsqueda web, MCP y la traducción siguen yendo por oMLX.
 - **Imágenes con Image Playground** (Apple Intelligence): pide "una imagen de un gato asaltando un banco" en tu idioma. Se abre Image Playground con la descripción escrita, eliges la imagen y se guarda en tu carpeta de trabajo y aparece en el chat. Necesita las herramientas de línea de comandos de Xcode (`xcode-select --install`) al ejecutar `install.sh`.
 - **Modelos de Apple** (macOS 26+): los modelos `system` (en tu Mac) y `pcc` (Private Cloud Compute) de Apple aparecen en el selector, gratis y sin clave. La app arranca `fm serve` sola cuando hacen falta.
+- **Ollama y LM Studio** (opcional): escribe su dirección en la ventana de conexión, o pulsa Probar conexión para buscarlos en este Mac, y los modelos que tengas en ellos aparecen en el selector, con razonamiento, imágenes, archivos, skills y carpeta de trabajo. Se pueden usar sin oMLX; la búsqueda web, MCP y la traducción siguen yendo por oMLX. A Ollama se le pide un contexto de 16K (por defecto da mucho menos y descarta el resto sin avisar); en LM Studio 0.4 o posterior, carga el modelo con un contexto de 16384 o más. Los modelos en la nube de Ollama se ejecutan en los servidores de Ollama.
 - **Navegador lateral**: un navegador de verdad dentro de la ventana, a la derecha del chat (botón arriba a la derecha). Navega en él y pregunta al modelo por "esta página"; cuando busca en internet, las páginas que lee se abren ahí para que veas qué consulta. La barra de direcciones también busca (DuckDuckGo).
 - **Encender y apagar los proveedores en la nube** desde el selector de modelos sin borrar la clave, para saber que no se está gastando nada.
 - **Renombrar conversaciones**: botón del lápiz o doble clic en una conversación (o en el título de arriba).
@@ -33,7 +34,7 @@ Ejecuta tus modelos en un Mac mini / Mac Studio con oMLX y úsalos desde el port
 - **Compactar el contexto**: las conversaciones largas hacen sitio solas (acorta los resultados antiguos de herramientas y, si no basta, resume lo antiguo en un resumen que puedes leer y corregir); escribe `/compact` para hacerlo a mano.
 - **Copiar la conversación entera** en Markdown (con herramientas y resultados), seleccionar texto con el ratón, y copiar, editar o volver a enviar cualquiera de tus preguntas.
 - **Calculadora, bolsa, cifras de empresas y gráficas**: todos los modelos tienen una herramienta `calculate` para hacer cuentas exactas. Con Web activado, pueden consultar la cotización de un índice o una acción, su histórico (de 5 días a toda su historia) y las cifras anuales o trimestrales de una empresa (ingresos, beneficios, flujo de caja, BPA…) de Yahoo Finanzas, con la librería yfinance, o hacer una tarjeta de resultados: una imagen con su último trimestre en 6 cuadros, cada uno subiendo o bajando frente al año anterior, como las de los directos de bolsa. Con Carpeta activado, dibujan gráficas de barras y líneas en PNG para tus presentaciones y pueden abrir cualquier archivo de tu carpeta (una página HTML que hayan escrito, una gráfica, un PDF) en el navegador lateral.
-- **Vídeos y audio**: con Web activado, descarga un vídeo (YouTube y casi cualquier web) en MP4 o solo su audio en MP3, o saca su transcripción con marcas de tiempo para quedarte con los puntos clave. Con Carpeta activado, transcribe notas de voz, reuniones o vídeos de tu carpeta en este Mac con Cohere Transcribe 2.0 (Apple silicon; el modelo, ~1,6 GB, se descarga la primera vez).
+- **Vídeos y audio**: con Web activado, busca en YouTube, descarga un vídeo (YouTube y casi cualquier web) en MP4 o solo su audio en MP3, o saca su transcripción con marcas de tiempo para quedarte con los puntos clave. Con Carpeta activado, transcribe notas de voz, reuniones o vídeos de tu carpeta en este Mac con Cohere Transcribe 2.0 (Apple silicon; el modelo, ~1,6 GB, se descarga la primera vez).
 - **Animaciones, subtítulos y fichas de datos**: el modelo escribe una página HTML animada (cajas, flechas, texto que aparece) y la app la graba en MP4; subtitula un vídeo de tu carpeta o traduce sus subtítulos (grabados en la imagen y como pista); y convierte cifras que ya tiene en una ficha en imagen con exactamente esos números.
 - **Modelos de decisión**: con un modelo de decisión en oMLX (como d1-2B de Liquid), el modelo puede hacer preguntas de sí/no, de elegir una opción o de escala sobre cientos de textos, imágenes o páginas de PDF en segundos; por ejemplo, en qué páginas de un informe anual está el estado de flujos de efectivo. Tienen su propio apartado en el selector de modelos.
 - **Funciones**: un botón en la barra lateral muestra todo lo anterior con los interruptores que necesita cada cosa y un ejemplo para probar.
@@ -50,11 +51,25 @@ Ejecuta tus modelos en un Mac mini / Mac Studio con oMLX y úsalos desde el port
 
 ## Requisitos
 
-- Un Mac con oMLX accesible en tu red (por ejemplo `http://192.168.1.10:8000`).
-- En el ordenador donde uses este cliente: macOS 12 o posterior y Python 3.10+ (o [uv](https://docs.astral.sh/uv/)).
+- Un Mac con oMLX accesible en tu red (por ejemplo `http://192.168.1.10:8000`), que es con lo que funciona todo. Sin oMLX también puedes usar Ollama, LM Studio, los modelos de Apple o un proveedor en la nube.
+- En el ordenador donde uses este cliente: macOS 14 o posterior (macOS 12 en los Mac con Intel).
 - Opcional, para arrancar oMLX a distancia: acceso SSH al servidor (Sesión remota activada). Se recomiendan claves SSH; con contraseña hace falta `sshpass` (`brew install sshpass`).
 
 ## Instalación
+
+Abre la app Terminal, pega esta línea y pulsa Intro:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Z3NN-AI/agents-workbench/main/get.sh | bash
+```
+
+No hace falta tener nada instalado antes ni la contraseña de administrador. Deja el programa, con su propio Python, en `~/.agents-workbench` (alrededor de 1 GB, unos minutos) y **Agents Workbench.app** en `/Applications` (o en `~/Applications` si no puede escribir ahí). Ábrela, escribe la dirección de oMLX y su API key (está en su panel de administración), o la de Ollama o LM Studio, pulsa **Probar conexión** y **Guardar**.
+
+La misma línea la actualiza. Para quitarla, borra esa carpeta y la app; tus conversaciones se guardan aparte (mira [Dónde se guardan tus datos](#dónde-se-guardan-tus-datos)). El dictado, los vídeos y los audiolibros necesitan además ffmpeg (`brew install ffmpeg`).
+
+### Desde el código
+
+Con Python 3.10+ o [uv](https://docs.astral.sh/uv/):
 
 ```bash
 git clone https://github.com/Z3NN-AI/agents-workbench.git
@@ -62,7 +77,7 @@ cd agents-workbench
 ./install.sh
 ```
 
-El instalador crea un entorno virtual dentro de la carpeta y añade **Agents Workbench.app** a `/Applications` (o a `~/Applications` si no puede escribir ahí). Ábrelo, escribe la dirección del servidor y la API key (está en el panel de administración de oMLX), pulsa **Probar conexión** y **Guardar**.
+La app usa esa carpeta: si la mueves, ejecuta otra vez `install.sh`.
 
 También puedes lanzarlo sin la app: `.venv/bin/python remote_chat.py` (añade `--browser` para usar el navegador en lugar de una ventana nativa).
 
@@ -109,7 +124,7 @@ Se agradecen pull requests con idiomas nuevos.
 - Las API keys de la nube solo se guardan en `config.json` (legible solo por tu usuario) y nunca se envían a la interfaz.
 - El navegador lateral guarda las sesiones que inicies en él. El modelo puede leer la página que tengas abierta y abrir otras, así que no inicies sesión ahí en sitios delicados (banco, correo).
 - `stock_quote`, `stock_history`, `company_financials` y `earnings_card` envían el nombre del índice o la empresa a Yahoo Finanzas; `earnings_card` también pide al servicio de iconos de Google el icono de la web de la empresa.
-- `video_download` y `video_transcript` piden el vídeo a su web con yt-dlp; descarga solo lo que puedas descargar. Transcribir audio se hace en este Mac; la primera vez se descarga el modelo de Hugging Face.
+- `video_search`, `video_download` y `video_transcript` preguntan a YouTube (o a la web del vídeo) con yt-dlp; descarga solo lo que puedas descargar. Transcribir audio se hace en este Mac; la primera vez se descarga el modelo de Hugging Face.
 - **EmbeddingGemma 2 como modelo de decisión**: elígelo en la lista de modelos para ordenar fotos por actividad, tema principal o expresión sin entrenar nada (las opciones se escriben como descripciones cortas en inglés).
 - Con el ayudante de Fotos, `decide` solo lee tu fototeca cuando le pides clasificar fotos (macOS pide permiso una vez). Las fotos van, reducidas, a tu propio servidor oMLX. `photos_album` añade fotos a un álbum solo cuando lo pides; nunca borra nada.
 - Los archivos de la carpeta que se abren en el navegador lateral los sirve el servidor local con una clave aleatoria para esa carpeta (nunca con el token de la app); las páginas que escribe el modelo pueden ejecutar scripts ahí como cualquier página web.
@@ -117,7 +132,7 @@ Se agradecen pull requests con idiomas nuevos.
 
 ## Cambios
 
-Mira [CHANGELOG.md](CHANGELOG.md) y las [versiones publicadas](https://github.com/Z3NN-AI/agents-workbench/releases). Para actualizar: `git pull && ./install.sh`, cierra la app (⌘Q) y ábrela de nuevo.
+Mira [CHANGELOG.md](CHANGELOG.md) y las [versiones publicadas](https://github.com/Z3NN-AI/agents-workbench/releases). Para actualizar, pega otra vez la línea de instalación (o `git pull && ./install.sh` si la instalaste desde el código), cierra la app (⌘Q) y ábrela de nuevo.
 
 ## Licencia
 

@@ -4,6 +4,18 @@ All notable changes to this project are listed here. Versions follow [semantic v
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-17
+
+### Added
+- **Install with one line** pasted in the Terminal: it needs nothing installed before (it brings its own Python), and the same line updates the app.
+- **Ollama and LM Studio** (Connection window): their models appear in the picker next to the oMLX ones, with thinking, images and tools, and the app can be used with them alone. With Ollama the app asks for a 16K context, because by default it gives much less and silently drops whatever does not fit. If a conversation does not fit in a model loaded by LM Studio, the app says what to change.
+- `video_search` (always there with Web on): searches YouTube and gives the title, channel, length, views, approximate date and address of each video, of any date or only of the last week, month or year. The model can then get their transcripts, download them or add them to a notebook.
+- Private browsing in the side browser (the glasses button): a separate page with no cookies, logins or history of the normal one, thrown away when you leave it or close the panel. A line under the toolbar says so. Meanwhile the model cannot read, see or change what is in the side browser.
+
+### Fixed
+- The installer could choose a Python with which some dependencies do not install, and on a Mac without the command line tools it opened a window asking for them. On Macs with Apple silicon it needs macOS 14, not 12: it says so before starting.
+- The side browser forgot its cookies and logins every time the app was opened (the window ran in private mode, which wipes them): cookie notices already accepted came back.
+
 ## [1.8.0] - 2026-12-16
 
 ### Added
@@ -166,7 +178,8 @@ All notable changes to this project are listed here. Versions follow [semantic v
 
 First public release.
 
-[Unreleased]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.8.0...HEAD
+[Unreleased]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.9.0...HEAD
+[1.9.0]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.5.1...v1.6.0

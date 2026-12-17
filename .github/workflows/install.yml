@@ -1,0 +1,30 @@
+# The one-line installer on clean Macs with released versions of macOS.
+name: install
+on:
+  workflow_dispatch:
+  push:
+    paths: [get.sh, install.sh, requirements.txt, .github/workflows/install.yml]
+permissions:
+  contents: read
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install, without Homebrew or any other Python in the path
+        run: |
+          git archive --format=tar.gz --prefix=app/ -o "$RUNNER_TEMP/app.tar.gz" HEAD
+          cat get.sh | env -i HOME="$HOME" TMPDIR="$RUNNER_TEMP" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+            AW_TARBALL="file://$RUNNER_TEMP/app.tar.gz" /bin/bash
+      - name: The app starts and answers
+        run: |
+          cd ~/.agents-workbench
+          .venv/bin/python -u remote_chat.py --browser > "$RUNNER_TEMP/log" 2>&1 &
+          for i in $(seq 60); do grep -q 'running at' "$RUNNER_TEMP/log" && break; sleep 1; done
+          cat "$RUNNER_TEMP/log" | sed 's/?t=[^ ]*//'
+          curl -fsS -o /dev/null "$(grep -o 'http://[^ ]*' "$RUNNER_TEMP/log" | head -1)"

@@ -292,7 +292,7 @@ const FEATURES = [
   ['numbers', [['calc', 'calculator', []], ['chart', 'chart-column', ['files']],
     ['decide', 'list-checks', ['files'], () => S.cfg.decision_tools?.length && hasDecisionModel()]]],
   ['videos', [
-    ['videodl', 'download', ['web']], ['transcript', 'captions', ['web']],
+    ['videosearch', 'search', ['web']], ['videodl', 'download', ['web']], ['transcript', 'captions', ['web']],
     ['transcribe', 'audio-lines', ['files'], () => S.cfg.asr_tools?.length],
     ['listen', 'volume-2', [], () => S.cfg.tts]]],
   ['webfiles', [
@@ -307,7 +307,7 @@ const FEATURES = [
 ];
 
 // The group of tools on demand that a feature uses: "Try" sends it with the example.
-const FEATURE_GROUP = { card: 'cards', chart: 'charts', decide: 'decisions', videodl: 'videos', transcript: 'videos',
+const FEATURE_GROUP = { card: 'cards', chart: 'charts', decide: 'decisions', videosearch: 'videos', videodl: 'videos', transcript: 'videos',
   transcribe: 'videos', images: 'images' };
 
 function openFeatures() {
@@ -384,8 +384,8 @@ async function checkTasks() {
   }
   // Which models are loaded now: the list is not refreshed while a conversation runs, and it may have changed.
   if (due.length) await refreshModels().catch(() => {});
-  // Apple's model missing: asking for the list starts `fm serve` again
-  if (due.some(([task]) => missingModels(task).some(isTiny))) await loadCloudModels(true).catch(() => {});
+  // Apple's model missing: asking for the list starts `fm serve` again. Ollama or LM Studio may have been opened since.
+  if (due.some(([task]) => missingModels(task).some(id => String(id).startsWith('@')))) await loadCloudModels(true).catch(() => {});
   for (const [task, slot] of due) {
     if (missingModels(task).length) S.pending[task.id] = slot;
     else runTask(task, slot);
@@ -656,6 +656,8 @@ async function runWorker(args, run, el) {
 // calculator, quotes, browser, skills, MCP) are always there; the rest come in groups that the model loads with
 // use_tools when a task needs one, and they stay for the rest of the conversation. A call to a tool of a group that
 // is not loaded loads it too (a skill may name the tool), and "Try" in Features loads the group it shows.
+// video_search is an everyday one: asked for "the most viewed interviews", the model never thought of loading a group.
+const isVideoSearch = x => x.function.name === 'video_search';
 const TOOL_GROUPS = {
   charts: [p => p.files ? S.cfg.chart_tools || [] : [], 'bar and line charts (PNG) from figures'],
   cards: [p => [...(p.web ? S.cfg.card_tools || [] : []), ...(p.files ? S.cfg.datacard_tools || [] : [])],
@@ -663,7 +665,7 @@ const TOOL_GROUPS = {
   animations: [p => p.files ? S.cfg.animation_tools || [] : [], 'explainer animations rendered to MP4; subtitles burned into videos'],
   notebooks: [p => p.files ? S.cfg.notebook_tools || [] : [],
     "the user's notebooks of books and documents: search them with page citations, add sources, audio overviews"],
-  videos: [p => [...(p.web ? S.cfg.video_tools || [] : []), ...(p.files ? S.cfg.asr_tools || [] : [])],
+  videos: [p => [...(p.web ? (S.cfg.video_tools || []).filter(x => !isVideoSearch(x)) : []), ...(p.files ? S.cfg.asr_tools || [] : [])],
     'download a video or its audio, video transcripts, transcribe audio files'],
   images: [p => p.files && S.cfg.images ? S.cfg.image_tools || [] : [], 'pictures made with Image Playground'],
   decisions: [p => decisionTools(p), 'yes/no, choice or scale decisions with probabilities over many texts, PDF pages, photos or video frames'],
@@ -708,7 +710,8 @@ function activeTools(prefs = S.prefs, groups = []) {
   const up = omlxUp();   // web search and MCP tools run on the oMLX server
   const tools = prefs.web && up ? [...WEB_TOOLS] : [];
   tools.push(...(S.cfg.calc_tools || []));   // exact sums, always
-  if (prefs.web) tools.push(...(S.cfg.quote_tools || []), ...(S.cfg.history_tools || []));   // market data from Yahoo Finance
+  if (prefs.web) tools.push(...(S.cfg.quote_tools || []), ...(S.cfg.history_tools || []),   // market data from Yahoo Finance
+    ...(S.cfg.video_tools || []).filter(isVideoSearch));
   if (prefs.files) tools.push(...(S.cfg.file_tools || []));
   const seen = info(prefs.model);
   if (prefs.files && (seen.model_type === 'vlm' || seen.vision)) tools.push(...(S.cfg.pdf_look_tools || []));   // a PDF page as a picture
@@ -730,7 +733,7 @@ function activeTools(prefs = S.prefs, groups = []) {
 // ---------- side browser ----------
 async function pollBrowser() {
   if (!S.cfg.browser) return;
-  try { S.browser = await local('/browser'); } catch { return; }
+  try { S.browser = await local(`/browser?lang=${document.documentElement.lang}`); } catch { return; }
   $('#browserBtn').classList.toggle('active', !!S.browser.open);
 }
 
@@ -798,7 +801,7 @@ function renderTopbar() {
   $('#browserBtn').classList.toggle('hidden', !S.cfg.browser);
 
   $('#modelBtn').innerHTML = m.id
-    ? `${m.cloud ? icon('cloud') : `<span class="dot ${m.is_loading ? 'busy' : m.loaded ? 'on' : ''}"></span>`}<span class="name">${esc(m.label || m.id)}</span>${icon('chevron-down')}`
+    ? `${m.cloud ? icon(m.server ? 'laptop' : 'cloud') : `<span class="dot ${m.is_loading ? 'busy' : m.loaded ? 'on' : ''}"></span>`}<span class="name">${esc(m.label || m.id)}</span>${icon('chevron-down')}`
     : `${icon('box')}<span class="name">${t('model.choose')}</span>${icon('chevron-down')}`;
 
   const stops = thinkStops(m);
@@ -862,7 +865,7 @@ function renderModelMenu() {
       return `<div class="menu-head">${esc(title)}<label class="switch" title="${t(prov.enabled ? 'model.providerOn' : 'model.providerOff')}">
         <input type="checkbox" data-prov="${p}" ${prov.enabled ? 'checked' : ''}><span></span></label></div>`
         + (!prov.enabled ? `<div class="menu-off">${t('model.providerOff')}</div>`
-          : items.length ? items.map(modelItem).join('') : q ? '' : `<div class="menu-off">${t(p === 'apple' ? 'model.appleDown' : 'common.noResults')}</div>`);
+          : items.length ? items.map(modelItem).join('') : q ? '' : `<div class="menu-off">${t(p === 'apple' ? 'model.appleDown' : prov.local ? 'model.serverDown' : 'common.noResults', { name: prov.name })}</div>`);
     return items.length ? `<div class="menu-head">${esc(title)}</div>` + items.map(modelItem).join('') : '';
   }).join('') + decisionMenu(q) || `<div class="empty-list">${t('common.noResults')}</div>`;
   icons();
@@ -886,7 +889,7 @@ function decisionMenu(q) {
 function modelItem(m) {
   return `
     <div class="model-item ${m.id === S.prefs.model ? 'sel' : ''}" data-id="${esc(m.id)}">
-      ${m.cloud ? icon(m.name === 'system' && m.provider === 'apple' ? 'laptop' : 'cloud', 'cloud-ico') : `<span class="dot ${m.is_loading ? 'busy' : m.loaded ? 'on' : ''}"></span>`}
+      ${m.cloud ? icon(m.server || (m.name === 'system' && m.provider === 'apple') ? 'laptop' : 'cloud', 'cloud-ico') : `<span class="dot ${m.is_loading ? 'busy' : m.loaded ? 'on' : ''}"></span>`}
       <span class="name">${esc(m.label || m.id)}</span>
       ${m.model_type === 'vlm' ? `<span class="badge vision">${t('badge.vision')}</span>` : ''}
       ${(m.reasoning_levels || []).length ? `<span class="badge think">${t('badge.reasons')}</span>` : ''}
@@ -905,7 +908,10 @@ function toggleMenu(id, show) {
   closeMenus();
   menu.classList.toggle('hidden', !open);
   menu.previousElementSibling?.classList.toggle('open', open);
-  if (open && id === '#modelMenu') { $('#modelSearch').value = ''; renderModelMenu(); $('#modelSearch').focus(); }
+  if (open && id === '#modelMenu') {
+    $('#modelSearch').value = ''; renderModelMenu(); $('#modelSearch').focus();
+    if (Object.values(S.cfg.servers || {}).some(s => s.url)) loadCloudModels();   // models come and go in Ollama and LM Studio
+  }
 }
 
 // ---------- server status ----------
@@ -1885,6 +1891,9 @@ function isLoop(text) {
     && chars(big.filter(g => g.length >= 5).flat()) >= 0.4 * chars(sents);
 }
 
+// LM Studio loads a model with the context set there, often a short one: say what to do instead of its technical error.
+const contextErr = (mi, msg) => mi.server && /context (size|length)/i.test(msg) ? t('err.serverContext', { name: S.cfg.providers[mi.provider].name }) : msg;
+
 async function streamOnce(c, run, tools) {
   const body = run.body;
   const m = { role: 'assistant', content: '', _model: run.prefs.model };
@@ -1929,7 +1938,7 @@ async function streamOnce(c, run, tools) {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req), signal: stop.signal,
   }).catch(e => { if (e.name === 'AbortError') return null; throw new Error(t('toast.noConnection', { error: e.message })); });
   if (!resp) { wrap.remove(); m._aborted = true; return m; }
-  if (!resp.ok) { const txt = await resp.text(); wrap.remove(); throw new Error(errMessage(txt, resp.status)); }
+  if (!resp.ok) { const txt = await resp.text(); wrap.remove(); throw new Error(contextErr(mi, errMessage(txt, resp.status))); }
 
   const reader = resp.body.getReader();
   const dec = new TextDecoder();
@@ -1947,7 +1956,7 @@ async function streamOnce(c, run, tools) {
         if (data === '[DONE]') continue;
         let ev;
         try { ev = JSON.parse(data); } catch { continue; }
-        if (ev.error && !ev.choices) throw new Error(typeof ev.error === 'string' ? ev.error : ev.error.message);
+        if (ev.error && !ev.choices) throw new Error(contextErr(mi, typeof ev.error === 'string' ? ev.error : ev.error.message));
         if (ev.usage) m._stats = ev.usage;
         if (ev.x_anthropic) m._anthropic = ev.x_anthropic;
         if (ev.x_refusal) refused = ev.x_refusal;
@@ -1957,6 +1966,7 @@ async function streamOnce(c, run, tools) {
         }
         for (const ch of ev.choices || []) {
           const d = ch.delta || {};
+          d.reasoning_content ??= d.reasoning;   // LM Studio's name for it with some models
           if (ch.finish_reason) finish = ch.finish_reason;
           if ((d.reasoning_content || d.content || d.tool_calls) && !first) { first = true; tFirst = performance.now(); status.remove(); }
           if (d.reasoning_content) {
@@ -2023,6 +2033,7 @@ async function streamOnce(c, run, tools) {
     // an answer that arrives in one piece has no measurable speed
     if (secs >= 0.25) m._stats.generation_tokens_per_second = (m._stats.completion_tokens || 0) / secs;
   }
+  if (mi.server && !mi.model_context_length) loadCloudModels();   // loaded now: its context is known
   if (think && !m._thinkSecs) {
     m._thinkSecs = ((Date.now() - thinkStart) / 1000).toFixed(1);
     $('.lbl', think).textContent = t('think.thoughtFor', { s: m._thinkSecs });
@@ -2056,7 +2067,7 @@ const isFailure = content => /^\s*Error\b/.test(content) || /^\s*\{\s*"ok"\s*:\s
 // helpers still go together. Other tools always run at once.
 async function runCalls(calls, run) {
   const w = workerModel(run.prefs);
-  if (isTiny(w) || info(w).cloud) return Promise.all(calls.map(tc => runTool(tc, run)));
+  if (isTiny(w) || (info(w).cloud && !info(w).server)) return Promise.all(calls.map(tc => runTool(tc, run)));
   const out = new Array(calls.length);
   const others = Promise.all(calls.map((tc, i) => tc.function.name === 'delegate_task' ? null : runTool(tc, run).then(r => { out[i] = r; })));
   for (const [i, tc] of calls.entries()) if (tc.function.name === 'delegate_task') out[i] = await runTool(tc, run);
@@ -2178,6 +2189,7 @@ function closeModal() {
 }
 
 // Connection to the oMLX server (first run and Settings).
+const SERVER_URL = { ollama: 'http://localhost:11434', lmstudio: 'http://localhost:1234' };
 function openSetup() {
   openModal('setup', t('setup.title'), true);
   const c = S.cfg;
@@ -2201,6 +2213,14 @@ function openSetup() {
             <small>${t('setup.sshPassHint')}</small></label>
         </div>
       </div></details>
+    <details class="plain" ${!c.configured || Object.values(c.servers || {}).some(s => s.url) ? 'open' : ''}><summary>${icon('laptop')} ${t('setup.servers')}</summary>
+      <div class="settings-grid" style="margin-top:12px">
+        <small>${t('setup.serversHint')}</small>
+        ${Object.entries(c.servers || {}).map(([p, v]) => `<label class="blk">${esc(v.name)}
+          <div class="toolbar" style="margin:0"><input id="sv_${p}" class="field" placeholder="${SERVER_URL[p]}" value="${esc(v.url)}" autocomplete="off">
+            <button class="btn" data-stest="${p}">${t('setup.test')}</button></div>
+          <small>${t(`setup.${p}Hint`)} <span id="sr_${p}"></span></small></label>`).join('')}
+      </div></details>
     <details class="plain" ${Object.values(c.providers || {}).some(p => p.has_key) ? 'open' : ''}><summary>${icon('cloud')} ${t('setup.cloud')}</summary>
       <div class="settings-grid" style="margin-top:12px">
         <small>${t('setup.cloudHint')}</small>
@@ -2215,6 +2235,16 @@ function openSetup() {
       </div></details>
     <div class="toolbar"><span class="spacer"></span><button id="suSave" class="btn btn-accent">${t('common.save')}</button></div>
   </div>`;
+  $('#modalBody').querySelectorAll('[data-stest]').forEach(b => b.onclick = async e => {
+    e.preventDefault();
+    const p = b.dataset.stest, out = $(`#sr_${p}`);
+    const url = $(`#sv_${p}`).value.trim() || SERVER_URL[p];   // empty: the usual address on this Mac
+    out.textContent = t('setup.testing'); out.className = '';
+    const r = await local('/providers/test', { provider: p, url });
+    if (r.ok) $(`#sv_${p}`).value = url;
+    out.textContent = r.ok ? `✓ ${t('setup.ok', { n: r.models })}` : `✗ ${r.error === 'unreachable' ? t('setup.err.unreachable') : r.error}`;
+    out.className = r.ok ? 'ok-txt' : 'err-txt';
+  });
   $('#modalBody').querySelectorAll('[data-ptest]').forEach(b => b.onclick = async e => {
     e.preventDefault();
     const p = b.dataset.ptest, out = $(`#pr_${p}`);
@@ -2234,11 +2264,12 @@ function openSetup() {
     const url = $('#suUrl').value.trim();
     const keys = Object.fromEntries(Object.entries(c.providers || {}).filter(([, v]) => !v.local).map(([p]) => [p, $(`#pk_${p}`).value.trim()]));
     const apple = $('#suApple')?.value.trim() || '';
-    const anyCloud = !!apple || Object.entries(c.providers || {}).some(([p, v]) => !v.local && ((v.has_key && keys[p] !== '-') || (keys[p] && keys[p] !== '-')));
-    if (url && !/^https?:\/\//.test(url)) return toast(t('setup.urlInvalid'), 'err');
+    const servers = Object.fromEntries(Object.keys(c.servers || {}).map(p => [`${p}_url`, $(`#sv_${p}`).value.trim()]));
+    const anyCloud = !!apple || Object.values(servers).some(Boolean) || Object.entries(c.providers || {}).some(([p, v]) => !v.local && ((v.has_key && keys[p] !== '-') || (keys[p] && keys[p] !== '-')));
+    if ([url, ...Object.values(servers)].some(u => u && !/^https?:\/\//.test(u))) return toast(t('setup.urlInvalid'), 'err');
     if (!url && !anyCloud) return toast(t('setup.needOne'), 'err');
     S.cfg = await local('/config', { url, api_key: $('#suKey').value.trim(), ssh_host: $('#suHost').value.trim(),
-      ssh_user: $('#suUser').value.trim(), ssh_password: $('#suPass').value, providers: keys, apple_url: apple || null });
+      ssh_user: $('#suUser').value.trim(), ssh_password: $('#suPass').value, providers: keys, apple_url: apple || null, ...servers });
     await loadCloudModels(Object.values(keys).some(Boolean));
     $('#modalClose').classList.remove('hidden');
     closeModal();

@@ -1,9 +1,12 @@
-"""Other model providers: Anthropic (Claude), OpenAI (ChatGPT), DeepSeek, Google Gemini and Apple's
-own models through `fm serve` (Apple Foundation Models, free, no key).
+"""Other model providers: Anthropic (Claude), OpenAI (ChatGPT), DeepSeek, Google Gemini, Apple's
+own models through `fm serve` (Apple Foundation Models, free, no key), and the programs that run
+models on a computer of yours: Ollama and LM Studio.
 
 The UI always speaks the OpenAI chat-completions format (the same as oMLX). OpenAI, DeepSeek
 and Gemini accept it directly, so their requests are forwarded as they are. Claude is called
 through the official Anthropic SDK and its stream is translated back into OpenAI-style chunks.
+Ollama is called through its own API: its OpenAI-style one does not let us ask for a context size and
+silently drops whatever does not fit in the default one (4096 tokens on most Macs).
 
 Model ids in the UI look like "@openai/gpt-5.1" so they never clash with oMLX ids.
 """
@@ -28,7 +31,12 @@ PROVIDERS = {
                "keys_url": "https://aistudio.google.com/apikey"},
     # `fm serve` (macOS 26+): system = the model inside the Mac, pcc = Apple's Private Cloud Compute.
     "apple": {"name": "Apple (fm serve)", "base": "http://127.0.0.1:1976/v1", "keys_url": "", "local": True},
+    # Programs that run models on this Mac or another one: only an address, no key.
+    "ollama": {"name": "Ollama", "base": "http://localhost:11434", "keys_url": "", "local": True},
+    "lmstudio": {"name": "LM Studio", "base": "http://localhost:1234", "keys_url": "", "local": True},
 }
+SERVERS = ("ollama", "lmstudio")
+OLLAMA_CTX = 16384   # room for the app's tools and a conversation, and it still fits in a 16 GB Mac
 APPLE_LABELS = {"system": "Apple · on this Mac (system)", "pcc": "Apple · Private Cloud Compute (pcc)"}
 # Claude models that get the server-side refusal fallback (another model continues if one declines).
 FALLBACK_MODELS = {"claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"}
@@ -44,6 +52,11 @@ class ProviderError(Exception):
 
 # ---------- model lists ----------
 def list_models(provider, key, refresh=False):
+    if provider in SERVERS:   # never cached: models come and go, and the context depends on how they are loaded
+        try:
+            return _server_models(provider, PROVIDERS[provider]["base"])
+        except httpx.TransportError:
+            return []   # the program is closed: simply no models
     with _lock:
         hit = _models.get(provider)
         if hit and not refresh and time.time() - hit[0] < 600:
@@ -88,6 +101,54 @@ def _anthropic_models(key):
         out.append(_entry("anthropic", m.id, m.display_name, sup("image_input"), levels,
                           m.max_input_tokens, m.max_tokens))
     return out
+
+
+def _server_models(provider, base):
+    """Chat models of an Ollama or LM Studio server."""
+    def get(path):
+        r = httpx.get(base + path, timeout=4)
+        if r.status_code != 200:
+            raise ProviderError(_err_text(r.text, r.status_code))
+        d = r.json()
+        if "models" not in d:   # another program answers there
+            raise ProviderError(f"{PROVIDERS[provider]['name']} is not at this address")
+        return d["models"] or []
+    out = []
+    if provider == "ollama":
+        loaded = {m["name"]: m.get("context_length") or 0 for m in get("/api/ps")}
+        for m in get("/api/tags"):
+            name, caps = m["name"], m.get("capabilities")
+            context = (m.get("details") or {}).get("context_length")
+            if caps is None:   # older versions only tell it model by model
+                d = httpx.post(f"{base}/api/show", json={"model": name}, timeout=10).json()
+                caps = d.get("capabilities") or ["completion"]
+                context = next((v for k, v in (d.get("model_info") or {}).items() if k.endswith(".context_length")), None)
+            if "completion" not in caps:
+                continue
+            if not m.get("remote_host"):   # (Ollama's cloud models have their whole context)
+                context = min(context or OLLAMA_CTX, max(OLLAMA_CTX, loaded.get(name, 0)))
+            levels = [] if "thinking" not in caps else ["low", "medium", "high"] if "gpt-oss" in name else ["off", "on"]
+            out.append({**_entry(provider, name, vision="vision" in caps, levels=levels, context=context),
+                        "server": True, "tools": "tools" in caps})
+    else:
+        for m in get("/api/v1/models"):
+            if m.get("type") != "llm":
+                continue
+            caps, inst = m.get("capabilities") or {}, m.get("loaded_instances") or []
+            levels = (caps.get("reasoning") or {}).get("allowed_options") or []
+            out.append({**_entry(provider, m["key"], m.get("display_name"), bool(caps.get("vision")),
+                                 levels if len(levels) > 1 else [],
+                                 inst[0]["config"].get("context_length") if inst else None), "server": True})
+    return sorted(out, key=lambda x: x["label"].lower())
+
+
+def test_server(provider, base):
+    try:
+        return {"ok": True, "models": len(_server_models(provider, base))}
+    except httpx.TransportError:
+        return {"ok": False, "error": "unreachable"}
+    except Exception as e:  # shown to the user in the connection dialog
+        return {"ok": False, "error": _short(e)}
 
 
 _SKIP = re.compile(r"audio|realtime|tts|transcri|image|embed|search|moderation|instruct|codex|davinci|babbage"
@@ -239,17 +300,87 @@ def chat(provider, key, body, write):
     messages = _prepare(body.get("messages", []), provider, info.get("model_type") == "vlm")
     if provider == "anthropic":
         return _anthropic_chat(key, model, info, {**body, "messages": messages}, write)
+    if provider == "ollama":
+        return _ollama_chat(info, {**body, "messages": messages}, write)
     req = {k: v for k, v in body.items() if k in OPENAI_STD}
     req["messages"] = [{k: v for k, v in m.items() if not k.startswith("x_")} for m in messages]
     if provider in ("deepseek", "apple"):
         req.pop("reasoning_effort", None)
     base = PROVIDERS[provider]["base"]
+    if provider == "lmstudio":
+        base += "/v1"
+        effort = req.pop("reasoning_effort", None)
+        if effort and effort != "on":   # "on" is what it does when nothing is said
+            req["reasoning_effort"] = "none" if effort == "off" else effort
     with httpx.Client(timeout=httpx.Timeout(30.0, read=900.0)) as c:
         with c.stream("POST", f"{base}/chat/completions", json=req, headers=_auth(provider, key)) as r:
             if r.status_code != 200:
                 raise ProviderError(_err_text(r.read().decode(errors="replace"), r.status_code))
             for chunk in r.iter_raw():
                 write(chunk)
+
+
+def to_ollama(messages):
+    """OpenAI-format history -> Ollama's: pictures apart, arguments as objects, tool results by name."""
+    out, names = [], {}
+    for m in messages:
+        content = m.get("content") or ""
+        o = {"role": m["role"], "content": content}
+        if isinstance(content, list):
+            o["content"] = "\n\n".join(p["text"] for p in content if p.get("type") == "text")
+            pics = [_data_url(p["image_url"]["url"])[1] for p in content if p.get("type") == "image_url"]
+            o["images"] = [base64.b64encode(d).decode() for d in pics if d]
+        if m.get("tool_calls"):
+            o["tool_calls"] = []
+            for tc in m["tool_calls"]:
+                names[tc["id"]] = tc["function"]["name"]
+                try:
+                    args = json.loads(tc["function"].get("arguments") or "{}")
+                except ValueError:
+                    args = {}
+                o["tool_calls"].append({"function": {"name": tc["function"]["name"], "arguments": args}})
+        if m["role"] == "tool":
+            o["tool_name"] = names.get(m.get("tool_call_id"), "")
+        out.append(o)
+    return out
+
+
+def _ollama_chat(info, body, write):
+    req = {"model": body["model"], "messages": to_ollama(body["messages"]), "stream": True,
+           "options": {"num_ctx": info.get("model_context_length") or OLLAMA_CTX}}
+    if body.get("tools") and info.get("tools"):   # it refuses the request if the model cannot use tools
+        req["tools"] = body["tools"]
+    effort = body.get("reasoning_effort")
+    if effort:
+        req["think"] = {"off": False, "on": True}.get(effort, effort)
+    calls = 0
+    with httpx.Client(timeout=httpx.Timeout(30.0, read=900.0)) as c:
+        with c.stream("POST", f"{PROVIDERS['ollama']['base']}/api/chat", json=req) as r:
+            if r.status_code != 200:
+                raise ProviderError(_err_text(r.read().decode(errors="replace"), r.status_code))
+            for line in r.iter_lines():
+                if not line.strip():
+                    continue
+                d = json.loads(line)
+                if d.get("error"):
+                    raise ProviderError(d["error"])
+                msg, delta = d.get("message") or {}, {}
+                if msg.get("thinking"):
+                    delta["reasoning_content"] = msg["thinking"]
+                if msg.get("content"):
+                    delta["content"] = msg["content"]
+                if msg.get("tool_calls"):
+                    delta["tool_calls"] = []
+                    for tc in msg["tool_calls"]:
+                        f = tc["function"]
+                        delta["tool_calls"].append({"index": calls, "id": f"call_{time.time_ns()}_{calls}", "type": "function",
+                            "function": {"name": f["name"], "arguments": json.dumps(f.get("arguments") or {}, ensure_ascii=False)}})
+                        calls += 1
+                ev = {"choices": [{"index": 0, "delta": delta, "finish_reason": d.get("done_reason")}]}
+                if d.get("done"):
+                    ev["usage"] = {"prompt_tokens": d.get("prompt_eval_count") or 0, "completion_tokens": d.get("eval_count") or 0}
+                write(_sse(ev))
+    write(b"data: [DONE]\n\n")
 
 
 def to_anthropic(messages):

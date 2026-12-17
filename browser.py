@@ -13,6 +13,7 @@ from urllib.parse import quote, urlparse
 
 WIDTH = 520          # default panel width
 BAR = 40             # toolbar height
+NOTE = 26            # height of the line shown while browsing in private
 MAX_CHARS = 40000    # text returned to the model per page
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
       "(KHTML, like Gecko) Version/18.0 Safari/605.1.15")
@@ -32,6 +33,13 @@ CHECK_MAX = 4000      # a real page is longer than a check page
 HUMAN_WAIT = 180      # seconds the user has to solve it
 ASK = {"es": "Una web pide comprobar que eres una persona. Resuélvelo en el navegador lateral de la app: el modelo espera 3 minutos.",
        "en": "A website wants to check you are a person. Solve it in the app's side browser: the model waits 3 minutes."}
+# Private browsing (the glasses button): a second web view that keeps nothing, thrown away on leaving it. The model
+# cannot use the side browser meanwhile: what it reads is saved in the conversation.
+lang = "en"   # of the app's interface (sent by the page)
+PRIVATE = {"es": ("Navegación privada: no se guarda nada y el modelo no la ve", "Navegación privada"),
+           "en": ("Private browsing: nothing is saved and the model cannot see it", "Private browsing")}
+PRIVATE_ERROR = ("Error: the user is browsing in private mode, so the side browser cannot be used or read now. Use other "
+                 "tools (fetch_url, web_search), or ask the user to leave private browsing.")
 _one = threading.Lock()   # one page at a time in the side browser (helpers work in parallel)
 
 TOOLS = [
@@ -175,6 +183,9 @@ def _build():
         def close_(self, sender):
             self.panel.hide()
 
+        def private_(self, sender):
+            self.panel.set_private(self.panel.private is None)
+
         def copy_(self, sender):
             self.panel.copy_page()
 
@@ -224,14 +235,15 @@ def _build():
             for i, (sym, sel, tip) in enumerate((("chevron.left", "back:", "Back"), ("chevron.right", "forward:", "Forward"),
                                                  ("arrow.clockwise", "reload:", "Reload"))):
                 bar.addSubview_(self._button(sym, sel, tip, 6 + i * 28, 0))
-            for i, (sym, sel, tip) in enumerate((("doc.on.doc", "copy:", "Copy as an image"),
+            for i, (sym, sel, tip) in enumerate((("eyeglasses", "private:", PRIVATE.get(lang, PRIVATE["en"])[1]),
+                                                 ("doc.on.doc", "copy:", "Copy as an image"),
                                                  ("safari", "safari:", "Open in your browser"),
                                                  ("xmark", "close:", "Close"))):
-                b = self._button(sym, sel, tip, WIDTH - 90 + i * 28, NSViewMinXMargin)
+                b = self._button(sym, sel, tip, WIDTH - 118 + i * 28, NSViewMinXMargin)
                 bar.addSubview_(b)
                 if sel == "copy:":
                     self.copy_btn = b
-            self.field = NSTextField.alloc().initWithFrame_(NSMakeRect(94, 8, WIDTH - 94 - 96, 24))
+            self.field = NSTextField.alloc().initWithFrame_(NSMakeRect(94, 8, WIDTH - 94 - 124, 24))
             self.field.setAutoresizingMask_(NSViewWidthSizable)
             self.field.setBezelStyle_(1)  # rounded
             self.field.setFont_(NSFont.systemFontOfSize_(12))
@@ -241,14 +253,8 @@ def _build():
             bar.addSubview_(self.field)
             self.box.addSubview_(bar)
 
-            conf = WebKit.WKWebViewConfiguration.alloc().init()
-            conf.setWebsiteDataStore_(WebKit.WKWebsiteDataStore.defaultDataStore())  # keeps logins between launches
-            self.web = WebKit.WKWebView.alloc().initWithFrame_configuration_(NSMakeRect(0, 0, WIDTH, h - BAR), conf)
-            self.web.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable)
-            self.web.setCustomUserAgent_(UA)
-            self.web.setNavigationDelegate_(self.ctl)
-            self.web.setUIDelegate_(self.ctl)
-            self.box.addSubview_(self.web)
+            self.normal = self.web = self._web(WebKit.WKWebsiteDataStore.defaultDataStore())  # keeps logins between launches
+            self.private = self.note = None   # the private web view and the line that says so
 
             # The window's content becomes a split view: chat on the left, browser on the right.
             self.split = NSSplitView.alloc().initWithFrame_(self.app_view.frame())
@@ -266,6 +272,45 @@ def _build():
             b.setToolTip_(tip)
             b.setAutoresizingMask_(mask)
             return b
+
+        def _web(self, store, top=BAR):
+            conf = WebKit.WKWebViewConfiguration.alloc().init()
+            conf.setWebsiteDataStore_(store)
+            size = self.box.frame().size
+            web = WebKit.WKWebView.alloc().initWithFrame_configuration_(NSMakeRect(0, 0, size.width, size.height - top), conf)
+            web.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable)
+            web.setCustomUserAgent_(UA)
+            web.setNavigationDelegate_(self.ctl)
+            web.setUIDelegate_(self.ctl)
+            self.box.addSubview_(web)
+            return web
+
+        def set_private(self, on):
+            if on == (self.private is not None):
+                return
+            self.web.pauseAllMediaPlaybackWithCompletionHandler_(None)
+            if on:
+                size = self.box.frame().size
+                self.note = NSTextField.labelWithString_(PRIVATE.get(lang, PRIVATE["en"])[0])
+                self.note.setAlignment_(1)   # centered
+                self.note.setFont_(NSFont.boldSystemFontOfSize_(12))
+                self.note.setFrame_(NSMakeRect(0, size.height - BAR - NOTE + 3, size.width, NOTE - 6))
+                self.note.setAutoresizingMask_(NSViewWidthSizable | NSViewMinYMargin)
+                self.box.addSubview_(self.note)
+                self.web = self.private = self._web(WebKit.WKWebsiteDataStore.nonPersistentDataStore(), BAR + NOTE)
+            else:
+                self.private.stopLoading()
+                self.private.setNavigationDelegate_(None)
+                self.private.setUIDelegate_(None)
+                self.private.removeFromSuperview()
+                self.note.removeFromSuperview()
+                self.web, self.private, self.note = self.normal, None, None   # its cookies and history go with it
+            self.normal.setHidden_(on)
+            self.loading, self.error = False, None
+            self.field.setStringValue_("")
+            self.sync()
+            if on:
+                self.win.makeFirstResponder_(self.field)
 
         def is_open(self):
             return self.box.superview() is not None
@@ -288,6 +333,7 @@ def _build():
         def hide(self):
             if not self.is_open():
                 return
+            self.set_private(False)   # as closing a private window
             self.box.removeFromSuperview()
             self.split.adjustSubviews()
             if self.grown:
@@ -348,6 +394,8 @@ def _build():
 
         def state(self):
             u = self.web.URL()
+            if self.private is not None:
+                return {"open": self.is_open(), "url": "", "title": ""}
             return {"open": self.is_open(), "url": u.absoluteString() if u else "", "title": self.web.title() or ""}
 
     return Panel
@@ -388,12 +436,18 @@ def show(open_=True):
     return state()
 
 
+def is_private():
+    return _panel is not None and _main(lambda: _panel.private is not None)
+
+
 def _check(text):
     body = text.split("\n\n", 1)[-1]
     return len(body) < CHECK_MAX and bool(CHECK.search(body))
 
 
 def open_url(url, wait=True, lang="en"):
+    if is_private():   # it would take the user's private page away
+        raise RuntimeError(PRIVATE_ERROR.removeprefix("Error: "))
     if not wait:
         return _open(url, wait)
     with _one:
@@ -435,6 +489,8 @@ def _open(url, wait=True):
 
 
 def read():
+    if is_private():
+        return PRIVATE_ERROR
     if _panel is None or not _main(_panel.is_open):
         return "Error: the side browser is closed. Ask the user to open it, or use browser_open with a URL."
     d = json.loads(_js(READ_JS) or "{}")
@@ -448,6 +504,8 @@ def read():
 
 def look():
     """Screenshot of the visible part of the side browser -> (text for the model, JPEG data URL or None)."""
+    if is_private():
+        return PRIVATE_ERROR, None
     if _panel is None or not _main(_panel.is_open):
         return "Error: the side browser is closed. Ask the user to open it, or use browser_open with a URL.", None
     import WebKit
