@@ -22,6 +22,7 @@ import mimetypes
 import os
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -108,6 +109,7 @@ def load_config():
     for p in providers.SERVERS:
         if cfg.get(f"{p}_url"):
             providers.PROVIDERS[p]["base"] = server_base(cfg[f"{p}_url"])
+    providers.PROVIDERS["litert"]["installed"] = litert_here()
 
 
 def server_base(url):
@@ -145,6 +147,58 @@ def start_fm():
         return proc.poll() is None
 
 
+LITERT_DIR = Path.home() / "litert-lm-ane"
+LITERT_URL = "http://127.0.0.1:9379"
+_litert_lock = threading.Lock()
+_litert = None   # the server, when the app started it
+
+
+def litert_here():
+    """LiteRT is installed on this Mac and Settings do not point to another address: nothing to set up."""
+    return (LITERT_DIR / "venv/bin/litert-lm").exists() and server_base(cfg.get("litert_url") or LITERT_URL) == LITERT_URL
+
+
+def start_litert(warm=False):
+    """Start LiteRT's server when its model is chosen or needed and it is not running. It holds ~2.3 GB, so it is
+    closed with the app, however the app ends: the shell waits on a pipe that closes with it. warm: also load the
+    model, so the first answer does not wait for it."""
+    global _litert
+    if not litert_here():
+        return
+    with _litert_lock:
+        if not _litert_up():
+            stop_litert()
+            _litert = subprocess.Popen(
+                ["/bin/sh", "-c", '"$0" serve --host 127.0.0.1 & p=$!; cat >/dev/null; kill $p', str(LITERT_DIR / "venv/bin/litert-lm")],
+                env={**os.environ, "LITERT_LM_DIR": str(LITERT_DIR / "home")},
+                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            for _ in range(300):
+                if _litert_up():
+                    break
+                time.sleep(0.1)
+        elif not _litert:
+            warm = False   # started by hand: it is the user's
+    if warm:
+        httpx.post(f"{LITERT_URL}/v1/chat/completions", timeout=180,
+                   json={"model": providers.LITERT_MODEL, "messages": [{"role": "user", "content": "Say ok."}]})
+
+
+def _litert_up():
+    """The port is open. Not a request: it answers none while it loads the model or writes."""
+    try:
+        socket.create_connection(("127.0.0.1", 9379), timeout=1).close()
+        return True
+    except OSError:
+        return False
+
+
+def stop_litert():
+    global _litert
+    if _litert:
+        _litert.stdin.close()
+        _litert = None
+
+
 def make_client(url, key):
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     return httpx.Client(base_url=url.rstrip("/"), headers=headers, timeout=httpx.Timeout(30.0, read=900.0))
@@ -154,8 +208,8 @@ def saved_keys():
     keys = {p: k for p, k in (cfg.get("providers") or {}).items() if k and p in providers.PROVIDERS}
     if shutil.which("fm") or cfg.get("apple_url"):  # Apple's models need no key, only `fm serve`
         keys["apple"] = "local"
-    for p in providers.SERVERS:   # Ollama and LM Studio: only an address
-        if cfg.get(f"{p}_url"):
+    for p in providers.SERVERS:   # Ollama, LM Studio and LiteRT: only an address
+        if cfg.get(f"{p}_url") or (p == "litert" and litert_here()):
             keys[p] = "local"
     return keys
 
@@ -175,12 +229,12 @@ def public_config():
                       for p, v in providers.PROVIDERS.items() if not v.get("local") or p in keys},
         "apple_url": cfg.get("apple_url") or "http://127.0.0.1:1976",
         "servers": {p: {"name": providers.PROVIDERS[p]["name"], "url": cfg.get(f"{p}_url", "")} for p in providers.SERVERS},
-        "browser": browser.available(), "browser_tools": browser.TOOLS, "look_tools": browser.LOOK_TOOLS,
+        "litert": litert_here(), "browser": browser.available(), "browser_tools": browser.TOOLS, "look_tools": browser.LOOK_TOOLS,
         "has_api_key": bool(cfg.get("api_key")), "ssh_host": cfg.get("ssh_host", ""),
         "ssh_user": cfg.get("ssh_user", ""), "has_ssh_password": bool(cfg.get("ssh_password")),
         "default_model": cfg.get("default_model"), "max_rounds": cfg.get("max_tool_rounds", 50),
         "default_workspace": str(workspace.DEFAULT_ROOT), "default_skills": str(skills.DEFAULT_ROOT),
-        "file_tools": workspace.TOOLS, "pdf_look_tools": workspace.LOOK_TOOLS, "skill_tools": skills.TOOLS, "languages": languages(),
+        "file_tools": workspace.TOOLS, "small_file_tools": workspace.SMALL_TOOLS, "pdf_look_tools": workspace.LOOK_TOOLS, "skill_tools": skills.TOOLS, "languages": languages(),
         "images": images.available(), "image_tools": images.TOOLS, "quote_tools": quotes.TOOLS,
         "history_tools": quotes.HISTORY_TOOLS, "plugin_tools": plugins.TOOLS, "calc_tools": calc.TOOLS,
         "chart_tools": charts.TOOLS, "show_tools": browser.SHOW_TOOLS, "card_tools": cards.TOOLS, "datacard_tools": datacard.TOOLS, "animation_tools": animation.TOOLS + subtitles.TOOLS, "notebook_tools": notebooks.TOOLS,
@@ -347,6 +401,8 @@ class Handler(BaseHTTPRequestHandler):
                 merged["providers"] = {p: k for p, k in keys.items() if k}
                 with _lock:
                     save_config(merged)
+                if "litert" in (new.get("providers_off") or []):
+                    stop_litert()   # switched off in the model list: its memory is freed
                 if "telegram_token" in new or "telegram_users" in new or "telegram_groups" in new:
                     telegram.configure(cfg.get("telegram_token"), cfg.get("telegram_users"), cfg.get("telegram_groups"))
             return self.send_json(public_config())
@@ -635,7 +691,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": bool(ok)})
         if path == "/local/files" and method == "POST":
             req = self.json_body()
-            return self.send_json({"result": workspace.run(req.get("root"), req.get("name"), req.get("args") or {})})
+            return self.send_json({"result": workspace.run(req.get("root"), req.get("name"), req.get("args") or {}, bool(req.get("small")))})
         if path.startswith("/local/skills"):
             return self.skills(method, path)
         if path == "/local/browser":
@@ -661,6 +717,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"result": text, "image": image})
             return self.send_json({"result": browser.run(req.get("name"), req.get("args") or {}, req.get("lang") or "en",
                                                          req.get("root"))})
+        if path == "/local/litert/start" and method == "POST":   # its model was chosen
+            try:
+                start_litert(warm=True)
+            except (OSError, httpx.HTTPError) as e:
+                return self.send_json({"ok": False, "error": providers._short(e)})
+            return self.send_json({"ok": True})
         if path == "/local/chat" and method == "POST":
             return self.cloud_chat()
         if path == "/local/providers/models":
@@ -719,6 +781,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error": {"message": f"{provider} is switched off" if off else f"No API key for {provider}"}}, 400)
         if provider == "apple":
             start_fm()
+        if provider == "litert":
+            start_litert()
         started = False
 
         def write(data):

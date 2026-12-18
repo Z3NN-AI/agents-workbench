@@ -4,6 +4,9 @@ All notable changes to this project are listed here. Versions follow [semantic v
 
 ## [Unreleased]
 
+### Added
+- **LiteRT (Gemma 4 E2B)**: a small local model for short tasks. If it is installed on this Mac (`~/litert-lm-ane`) there is nothing to set up: it is first in the model list, starts by itself when chosen and closes with the app. It works in the chat or as the helper of a coordinator. It has 4096 tokens in all, so it gets a short prompt and a few small tools: search the workspace files by name and content (`find_files`), read them a part at a time, save new ones (it cannot overwrite any) and open them; with Web on, web search and market quotes; and earnings cards and charts when the question names them. The app says when it is loading and when a message does not fit.
+
 ## [1.9.1] - 2026-12-17
 
 ### Fixed

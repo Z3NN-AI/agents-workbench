@@ -1,6 +1,6 @@
 """Other model providers: Anthropic (Claude), OpenAI (ChatGPT), DeepSeek, Google Gemini, Apple's
 own models through `fm serve` (Apple Foundation Models, free, no key), and the programs that run
-models on a computer of yours: Ollama and LM Studio.
+models on a computer of yours: Ollama, LM Studio and LiteRT.
 
 The UI always speaks the OpenAI chat-completions format (the same as oMLX). OpenAI, DeepSeek
 and Gemini accept it directly, so their requests are forwarded as they are. Claude is called
@@ -34,8 +34,11 @@ PROVIDERS = {
     # Programs that run models on this Mac or another one: only an address, no key.
     "ollama": {"name": "Ollama", "base": "http://localhost:11434", "keys_url": "", "local": True},
     "lmstudio": {"name": "LM Studio", "base": "http://localhost:1234", "keys_url": "", "local": True},
+    "litert": {"name": "LiteRT (Gemma 4 E2B)", "base": "http://127.0.0.1:9379", "keys_url": "", "local": True},
 }
-SERVERS = ("ollama", "lmstudio")
+SERVERS = ("ollama", "lmstudio", "litert")
+LITERT_MODEL = "gemma4-e2b"
+LITERT_CTX = 4096    # fixed: system prompt, tools, history and answer together
 OLLAMA_CTX = 16384   # room for the app's tools and a conversation, and it still fits in a 16 GB Mac
 APPLE_LABELS = {"system": "Apple · on this Mac (system)", "pcc": "Apple · Private Cloud Compute (pcc)"}
 # Claude models that get the server-side refusal fallback (another model continues if one declines).
@@ -56,6 +59,8 @@ def list_models(provider, key, refresh=False):
         try:
             return _server_models(provider, PROVIDERS[provider]["base"])
         except httpx.TransportError:
+            if PROVIDERS[provider].get("installed"):   # LiteRT on this Mac: listed while closed, the app opens it
+                return [_litert_entry(LITERT_MODEL)]
             return []   # the program is closed: simply no models
     with _lock:
         hit = _models.get(provider)
@@ -76,6 +81,10 @@ def _entry(provider, name, label=None, vision=True, levels=(), context=None, max
     return {"id": f"@{provider}/{name}", "name": name, "label": label or name, "provider": provider, "cloud": True,
             "loaded": True, "model_type": "vlm" if vision else "llm", "reasoning_levels": list(levels),
             "model_context_length": context, "max_output": max_out}
+
+
+def _litert_entry(name):
+    return {**_entry("litert", name, vision=False, context=LITERT_CTX), "server": True}
 
 
 def _anthropic_models(key):
@@ -104,15 +113,15 @@ def _anthropic_models(key):
 
 
 def _server_models(provider, base):
-    """Chat models of an Ollama or LM Studio server."""
-    def get(path):
+    """Chat models of an Ollama, LM Studio or LiteRT server."""
+    def get(path, key="models"):
         r = httpx.get(base + path, timeout=4)
         if r.status_code != 200:
             raise ProviderError(_err_text(r.text, r.status_code))
         d = r.json()
-        if "models" not in d:   # another program answers there
+        if key not in d:   # another program answers there
             raise ProviderError(f"{PROVIDERS[provider]['name']} is not at this address")
-        return d["models"] or []
+        return d[key] or []
     out = []
     if provider == "ollama":
         loaded = {m["name"]: m.get("context_length") or 0 for m in get("/api/ps")}
@@ -130,6 +139,12 @@ def _server_models(provider, base):
             levels = [] if "thinking" not in caps else ["low", "medium", "high"] if "gpt-oss" in name else ["off", "on"]
             out.append({**_entry(provider, name, vision="vision" in caps, levels=levels, context=context),
                         "server": True, "tools": "tools" in caps})
+    elif provider == "litert":
+        try:
+            names = [m["id"] for m in get("/v1/models", "data")]
+        except httpx.ReadTimeout:   # busy, not closed: it answers nothing else while it loads the model or writes
+            names = [LITERT_MODEL]
+        out = [_litert_entry(n) for n in names]
     else:
         for m in get("/api/v1/models"):
             if m.get("type") != "llm":
@@ -312,10 +327,15 @@ def chat(provider, key, body, write):
         effort = req.pop("reasoning_effort", None)
         if effort and effort != "on":   # "on" is what it does when nothing is said
             req["reasoning_effort"] = "none" if effort == "off" else effort
+    if provider == "litert":
+        base += "/v1"
     with httpx.Client(timeout=httpx.Timeout(30.0, read=900.0)) as c:
         with c.stream("POST", f"{base}/chat/completions", json=req, headers=_auth(provider, key)) as r:
             if r.status_code != 200:
-                raise ProviderError(_err_text(r.read().decode(errors="replace"), r.status_code))
+                text = r.read().decode(errors="replace")
+                if provider == "litert" and "ContextLimitReached" in text:
+                    raise ProviderError("ContextLimitReached")   # the UI says what to do
+                raise ProviderError(_err_text(text, r.status_code))
             for chunk in r.iter_raw():
                 write(chunk)
 

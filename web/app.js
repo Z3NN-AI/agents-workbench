@@ -161,7 +161,8 @@ async function loadCloudModels(refresh = false) {
   else {
     try {
       const d = await local(`/providers/models${refresh ? '?refresh=1' : ''}`);
-      S.cloudModels = (d.models || []).map(m => m.provider === 'apple' ? { ...m, label: t(`apple.${m.name}`) } : m);
+      S.cloudModels = (d.models || []).map(m => m.provider === 'apple' ? { ...m, label: t(`apple.${m.name}`) }
+        : S.cfg.litert && m.provider === 'litert' ? { ...m, label: t('litert.label') } : m);
       for (const [p, e] of Object.entries(d.errors || {})) toast(`${S.cfg.providers[p]?.name || p}: ${e}`, 'err');
     } catch (e) { toast(e.message, 'err'); }
   }
@@ -216,7 +217,7 @@ function genParams(prefs = S.prefs) {
 }
 
 const toolNames = list => new Set((list || []).map(x => x.function.name));
-const isFileTool = name => toolNames(S.cfg.file_tools).has(name);
+const isFileTool = name => toolNames(S.cfg.file_tools).has(name) || name === 'find_files';
 const isPluginTool = name => toolNames(S.cfg.plugin_tools).has(name);
 const isSkillTool = name => toolNames(S.cfg.skill_tools).has(name);
 const isBrowserTool = name => toolNames(S.cfg.browser_tools).has(name) || toolNames(S.cfg.show_tools).has(name)
@@ -280,8 +281,11 @@ const isVideoTool = name => toolNames(S.cfg.video_tools).has(name) || toolNames(
 const isImageTool = name => toolNames(S.cfg.image_tools).has(name);
 const isFinanceTool = name => toolNames(S.cfg.quote_tools).has(name) || toolNames(S.cfg.history_tools).has(name);
 const isCalcTool = name => toolNames(S.cfg.calc_tools).has(name);
+// LiteRT's has 4096 tokens for everything: in the chat it gets its own short prompt and a few small tools.
+const isLitert = id => String(id || '').startsWith('@litert/');
 // Apple's models have a tiny context: as helpers they get two small tools and a two-line prompt.
-const isTiny = id => info(id).provider === 'apple' || String(id || '').startsWith('@apple/');
+const isTiny = id => info(id).provider === 'apple' || String(id || '').startsWith('@apple/') || isLitert(id);
+const tinyDown = id => t(isLitert(id) ? 'model.litertDown' : 'model.appleDown');
 
 // ---------- features (what the app can do, with an example to try) ----------
 // [id, icon, switches it needs, when it is available, action instead of an example]
@@ -431,7 +435,7 @@ function renderTaskBar() {
   $('#taskBar').innerHTML = items.map(([task, slot]) => {
     const miss = missingModels(task);
     return `<div class="task-due">${icon('alarm-clock')}<span class="t">${esc(t('tasks.missed', { name: task.name, time: when(slot) }))}`
-      + `${miss.some(isTiny) ? ` · ${esc(t('model.appleDown'))}` : ''}`
+      + `${miss.filter(isTiny).map(id => ` · ${esc(tinyDown(id))}`).join('')}`
       + `${miss.some(id => !isTiny(id)) ? ` · ${esc(t('tasks.notLoaded', { models: miss.filter(id => !isTiny(id)).map(modelName).join(', ') }))}` : ''}</span>`
       + `<button class="btn btn-small btn-accent" data-trun="${task.id}">${t('tasks.runNow')}</button>`
       + `<button class="btn btn-small" data-tskip="${task.id}">${t('tasks.skip')}</button></div>`;
@@ -607,6 +611,8 @@ function nudgeAfterCut(messages, holder) {
 async function runWorker(args, run, el) {
   const worker = workerModel(run.prefs);
   if (isTiny(worker) && !info(worker).id) await loadCloudModels(true).catch(() => {});   // starts `fm serve` again
+  if (isLitert(worker) && !info(worker).id)
+    return 'Error: the helper (LiteRT) is not available: its server is not running. Tell the user; do not do the task yourself.';
   if (isTiny(worker) && !info(worker).id)
     return 'Error: the helper (Apple\'s model) is not available: `fm serve` is not running on this Mac. Tell the user; do not do the task yourself.';
   if (!info(worker).cloud && !S.online) return 'Error: the oMLX server is offline, so the helper model cannot work.';
@@ -706,7 +712,30 @@ function loadGroups(run, list) {
   return ok;
 }
 
+// LiteRT's model: what fits. A card or a chart, when the question names one (groups), takes the place of the web search.
+function litertTools(p, groups) {
+  const made = [...(p.web && groups.includes('cards') ? S.cfg.card_tools || [] : []), ...(p.files && groups.includes('charts') ? S.cfg.chart_tools || [] : [])];
+  return [...(S.cfg.calc_tools || []), ...(p.web ? S.cfg.quote_tools || [] : []), ...(p.web && omlxUp() && !made.length ? WEB_TOOLS : []),
+    ...(p.files ? [...(S.cfg.small_file_tools || []), ...(S.cfg.browser ? S.cfg.show_tools || [] : [])] : []), ...made];
+}
+const LITERT_RESULT = 4000;   // characters of the tool results of one round
+const LITERT_ROUNDS = 3;      // with tools; then it answers with what it has
+// Small models answer "I am only a language model, I have no access to your files" without trying the tools they have.
+function litertPrompt(p, groups = []) {
+  const tools = toolNames(activeTools(p, groups));
+  return [p.system, 'You are an assistant inside an app on the user\'s computer, and you act with your tools. Use them first, then answer from what they return.'
+    + (p.files ? '\n- You DO have access to the user\'s files and folders. When the user mentions files, folders, notes or documents, or asks to look '
+      + 'something up in them, call find_files at once, without asking for details. If they only want to find files, answer with the list of paths. If they ask '
+      + 'something that is inside, call read_file with the best path (one file, not several) and answer with what it says.'
+      + '\n- To save or write a note, list or text: call write_file at once, without searching first.' : '')
+    + (tools.has('web_search') ? '\n- For news, prices or facts you are not sure of, call web_search.' : '')
+    + '\nNever say that you are only a language model or that you have no access. If none of your tools can do it, say so in one sentence and '
+    + 'suggest choosing a bigger model in the list.', dateNote(), 'Always answer in the language the user writes in'
+    + ` (the app is in ${(S.cfg.languages || []).find(l => l.code === S.prefs.lang)?.name || 'English'}), also when a tool finds nothing.`].filter(Boolean).join('\n\n');
+}
+
 function activeTools(prefs = S.prefs, groups = []) {
+  if (isLitert(prefs.model)) return litertTools(prefs, groups);
   if (prefs.research) prefs = { ...prefs, web: true, files: true };
   if (prefs.coord) {   // the coordinator delegates; it only reads files and skills to check the work
     const tools = [DELEGATE_TOOL, ...(S.cfg.calc_tools || [])];
@@ -779,6 +808,14 @@ function selectModel(id) {
   save();
   renderTopbar();
   if (S.attachments.some(a => a.kind === 'image') && !isVision()) toast(t('toast.notVision'), 'warn');
+  wakeLitert();
+}
+
+// LiteRT's model chosen: the app starts its server and loads it meanwhile, so the first answer comes at once.
+async function wakeLitert() {
+  if (!S.cfg.litert || !isLitert(S.prefs.model)) return;
+  const r = await local('/litert/start', {}).catch(e => ({ error: e.message }));
+  if (!r.ok) toast(t('model.litertDown'), 'err');
 }
 
 // ---------- top bar and composer controls ----------
@@ -868,7 +905,8 @@ function renderModelMenu() {
   const q = $('#modelSearch').value.toLowerCase();
   const list = S.models.filter(m => isChatModel(m) && `${m.id} ${m.label || ''}`.toLowerCase().includes(q))
     .sort((a, b) => (b.loaded - a.loaded) || (a.label || a.id).localeCompare(b.label || b.id));
-  const groups = [['', t('model.groupOmlx')], ...Object.entries(S.cfg.providers || {}).map(([p, v]) => [p, v.name])];
+  const groups = [['', t('model.groupOmlx')], ...Object.entries(S.cfg.providers || {}).map(([p, v]) => [p, v.name])]
+    .sort((a, b) => (b[0] === 'litert') - (a[0] === 'litert'));   // the one of this Mac, always there: first
   $('#modelList').innerHTML = groups.map(([p, title]) => {
     const items = list.filter(m => (m.provider || '') === p);
     const prov = S.cfg.providers?.[p];
@@ -876,7 +914,7 @@ function renderModelMenu() {
       return `<div class="menu-head">${esc(title)}<label class="switch" title="${t(prov.enabled ? 'model.providerOn' : 'model.providerOff')}">
         <input type="checkbox" data-prov="${p}" ${prov.enabled ? 'checked' : ''}><span></span></label></div>`
         + (!prov.enabled ? `<div class="menu-off">${t('model.providerOff')}</div>`
-          : items.length ? items.map(modelItem).join('') : q ? '' : `<div class="menu-off">${t(p === 'apple' ? 'model.appleDown' : prov.local ? 'model.serverDown' : 'common.noResults', { name: prov.name })}</div>`);
+          : items.length ? items.map(modelItem).join('') : q ? '' : `<div class="menu-off">${t(p === 'apple' ? 'model.appleDown' : p === 'litert' ? 'model.litertDown' : prov.local ? 'model.serverDown' : 'common.noResults', { name: prov.name })}</div>`);
     return items.length ? `<div class="menu-head">${esc(title)}</div>` + items.map(modelItem).join('') : '';
   }).join('') + decisionMenu(q) || `<div class="empty-list">${t('common.noResults')}</div>`;
   icons();
@@ -1511,6 +1549,7 @@ ${y} in your searches, and say the date of each figure you give.`;
 function systemPrompt(run) {
   if (run.tiny) return TINY_NOTE;
   const p = run.prefs;
+  if (isLitert(p.model)) return litertPrompt(p, run.groups);
   const research = p.research && !run.worker;
   return [p.system, p.coord ? coordNote(p) : '', research ? researchNote(p) : '', run.worker ? WORKER_NOTE : '',
     p.files || research ? WORKSPACE_NOTE : '',
@@ -1561,7 +1600,8 @@ async function send(edit) {
   if (!text && !atts.length) return;
   if (!S.cfg.configured) return openSetup();
   if (!S.prefs.model) return toast(t('toast.chooseModel'), 'warn');
-  if (!info().id) return toast(t('toast.modelGone'), 'err');
+  if (!info().id && isLitert(S.prefs.model)) await loadCloudModels();   // its server may have been started since
+  if (!info().id) return toast(t(isLitert(S.prefs.model) ? 'model.litertDown' : 'toast.modelGone'), 'err');
   if (!info().cloud && !S.online) return toast(t('toast.offline'), 'err');
 
   let c = cur();
@@ -1731,14 +1771,14 @@ async function compactChat(c, run, { focus = '', force = false, signal } = {}) {
     const pieces = transcript(drop.map(i => msgs[i]));
     const lang = (S.cfg.languages || []).find(l => l.code === S.prefs.lang)?.name || 'the language of the user\'s messages';
     if (pieces.length && upto > mk._upto) {
-      const room = Math.max(8000, Math.min(120000, (info(run.prefs.model).model_context_length || 32768) * 1.5));
+      const room = Math.max(6000, Math.min(120000, (info(run.prefs.model).model_context_length || 32768) * 1.5));
       const chunks = [''];
       for (const p of pieces.map(x => x.slice(0, room))) {
         if (chunks.at(-1) && chunks.at(-1).length + p.length > room) chunks.push('');
         chunks[chunks.length - 1] += `${p}\n\n`;
       }
       let summary = mk._summary;
-      for (const chunk of chunks) {
+      for (const chunk of isLitert(run.prefs.model) ? [] : chunks) {   // LiteRT's is slow to summarize and has no room: just left out
         summary = await quickAnswer(run.prefs.model, [{ role: 'system', content: `${SUMMARY_PROMPT}\nWrite it in ${lang}.` }, { role: 'user', content:
           `${summary ? `Previous handoff:\n${summary}\n\n` : ''}Conversation to add to the handoff:\n\n${chunk.trim()}`
           + (focus ? `\n\nThe user asks the handoff to keep especially in mind: ${focus}` : '') }], signal);
@@ -1821,6 +1861,10 @@ async function runTurn(c, prefs) {
     start: c.messages.length, row: group.row, body: group.body, groups: (c.toolGroups ||= []) };
   const asked = c.messages[c.messages.length - 1];
   if (asked?.role === 'user') run.groups.push(...groupsInText(plainText(asked.content)).filter(g => !run.groups.includes(g)));
+  if (isLitert(prefs.model)) {
+    run.asked = plainText(asked?.content);
+    run.groups = groupsInText(run.asked);   // only what this question needs
+  }
   S.runs[c.id] = run;
   local('/awake', { on: true }).catch(() => {});   // the Mac does not doze off or pause the app while it works
   stick = true;
@@ -1829,19 +1873,24 @@ async function runTurn(c, prefs) {
   try {
     if (run.prefs.skills) { await loadSkills(); run.skills = [...S.skills]; }   // pick up skills edited in Finder
     const maxRounds = S.cfg.max_rounds ?? 50;
-    const canContinue = run.prefs.files && !run.prefs.telegram && (c._chain || 1) < CONTINUE_CHAIN;
+    const canContinue = run.prefs.files && !isLitert(run.prefs.model) && !run.prefs.telegram && (c._chain || 1) < CONTINUE_CHAIN;
     const ctxMax = info(run.prefs.model).model_context_length;
     const T = compactLimit(run.prefs);
     const limit = T || (ctxMax ? Math.min(CONTINUE_AT, ctxMax / 2) : CONTINUE_AT);
     for (let round = 0; round <= maxRounds; round++) {
       if (T && !run.compactStuck && ctxUsed(c, run) > T) await autoCompact(c, run);
       run.tools = round < maxRounds ? [...activeTools(run.prefs, run.groups), ...(canContinue ? [CONTINUE_TOOL] : [])] : [];
+      if (isLitert(run.prefs.model) && round >= LITERT_ROUNDS) run.tools = [];   // left alone it opens file after file
       const m = await streamOnce(c, run, run.tools);
       if (round === maxRounds && !m._aborted && !m._error) m._error = t('err.rounds', { n: maxRounds });   // made to stop
       c.messages.push(m); produced = true; save();
       if (!run.abort.signal.aborted && nudgeAfterCut(c.messages, run)) { save(); continue; }
       if (!m.tool_calls?.length || run.abort.signal.aborted) break;
       const results = await runCalls(m.tool_calls, run);
+      if (isLitert(run.prefs.model)) for (const r of results) {
+        const max = Math.floor(LITERT_RESULT / results.length);
+        if (r.content?.length > max) r.content = `${r.content.slice(0, max)}\n… (cut)`;
+      }
       const used = (m._stats?.prompt_tokens || 0) + (m._stats?.completion_tokens || 0);
       if (canContinue && !run.continueNoted && used > limit && (!T || run.compactStuck)) {   // at the end, so the server's cache of the rest still holds
         run.continueNoted = true;
@@ -1905,7 +1954,8 @@ function isLoop(text) {
 }
 
 // LM Studio loads a model with the context set there, often a short one: say what to do instead of its technical error.
-const contextErr = (mi, msg) => mi.server && /context (size|length)/i.test(msg) ? t('err.serverContext', { name: S.cfg.providers[mi.provider].name }) : msg;
+const contextErr = (mi, msg) => mi.provider === 'litert' ? (/ContextLimitReached/.test(msg) ? t('err.litertContext')
+  : /is not responding/.test(msg) ? t('model.litertDown') : msg) : mi.server && /context (size|length)/i.test(msg) ? t('err.serverContext', { name: S.cfg.providers[mi.provider].name }) : msg;
 
 async function streamOnce(c, run, tools) {
   const body = run.body;
@@ -1947,6 +1997,8 @@ async function streamOnce(c, run, tools) {
   };
   const schedule = () => { if (!frame) frame = requestAnimationFrame(paint); };
 
+  // LiteRT loads the model with the first request (about a minute) and does not tell.
+  if (mi.provider === 'litert') setTimeout(() => setStatus(t('stream.loadingModel')), 3000);
   const resp = await fetch(mi.cloud ? '/local/chat' : '/api/v1/chat/completions', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req), signal: stop.signal,
   }).catch(e => { if (e.name === 'AbortError') return null; throw new Error(t('toast.noConnection', { error: e.message })); });
@@ -2080,7 +2132,7 @@ const isFailure = content => /^\s*Error\b/.test(content) || /^\s*\{\s*"ok"\s*:\s
 // helpers still go together. Other tools always run at once.
 async function runCalls(calls, run) {
   const w = workerModel(run.prefs);
-  if (isTiny(w) || (info(w).cloud && !info(w).server)) return Promise.all(calls.map(tc => runTool(tc, run)));
+  if ((isTiny(w) && !isLitert(w)) || (info(w).cloud && !info(w).server)) return Promise.all(calls.map(tc => runTool(tc, run)));
   const out = new Array(calls.length);
   const others = Promise.all(calls.map((tc, i) => tc.function.name === 'delegate_task' ? null : runTool(tc, run).then(r => { out[i] = r; })));
   for (const [i, tc] of calls.entries()) if (tc.function.name === 'delegate_task') out[i] = await runTool(tc, run);
@@ -2103,7 +2155,7 @@ async function runTool(tc, run) {
     // Only run tools that were offered in this turn (a model may invent or remember other names); one of a group
     // that is not loaded yet loads its group.
     else if (!toolNames(run.tools).has(name) && !(run.groups && !run.prefs.coord && !run.tiny && groupOf(name, run.prefs) && loadGroups(run, [groupOf(name, run.prefs)]).length)) content = `Error: the tool ${name} is not available. Use only the tools you were given.`;
-    else if (isFileTool(name)) content = (await local('/files', { root: run.prefs.workspace, name, args })).result;
+    else if (isFileTool(name)) content = (await local('/files', { root: run.prefs.workspace, name, args, small: isLitert(run.prefs.model) })).result;
     else if (isPluginTool(name)) content = (await local('/plugins/run', { name, root: run.prefs.workspace, args })).result;
     else if (name === 'look_pdf_page') {
       const r = await local('/pdf/look', { root: run.prefs.workspace, args });
@@ -2122,7 +2174,12 @@ async function runTool(tc, run) {
     }
     else if (isImageTool(name)) content = (await local('/images/run', { root: run.prefs.workspace, args })).result;
     else if (isFinanceTool(name)) content = (await local('/quotes/run', { name, root: run.prefs.workspace, args })).result;
-    else if (isCalcTool(name)) content = (await local('/calc/run', { args })).result;
+    else if (isCalcTool(name)) {
+      // LiteRT's copies "1.250" as the user wrote it, and the calculator reads 1.25: in Spanish that dot means thousands
+      if (isLitert(run.prefs.model) && S.prefs.lang === 'es') args.expression = String(args.expression || '')
+        .replace(/(?<![\d.])[1-9]\d{0,2}(\.\d{3})+(?![\d.])/g, n => run.asked?.includes(n) ? n.replaceAll('.', '') : n);
+      content = (await local('/calc/run', { args })).result;
+    }
     else if (isBrowserTool(name)) {
       const r = await local('/browser/tool', { name, args, root: run.prefs.workspace, lang: S.prefs.lang });
       content = r.result; image = r.image; pollBrowser();
@@ -2202,7 +2259,7 @@ function closeModal() {
 }
 
 // Connection to the oMLX server (first run and Settings).
-const SERVER_URL = { ollama: 'http://localhost:11434', lmstudio: 'http://localhost:1234' };
+const SERVER_URL = { ollama: 'http://localhost:11434', lmstudio: 'http://localhost:1234', litert: 'http://127.0.0.1:9379' };
 function openSetup() {
   openModal('setup', t('setup.title'), true);
   const c = S.cfg;
@@ -3447,6 +3504,7 @@ async function tgCommand(chat, cmd, arg) {
       toast(t('toast.offlineStart'), 'err');
     }
     chooseInitialModel();
+    wakeLitert();
     local('/notebooks/resume', nbArgs()).catch(() => {});   // audiobooks cut by closing the app go on
   }
   save();

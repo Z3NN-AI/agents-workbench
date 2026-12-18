@@ -62,6 +62,60 @@ LOOK_TOOLS = [_fn("look_pdf_page", "See one page of a PDF of the workspace as a 
                   {"path": _PATH, "page": {"type": "integer", "description": "Page number, from 1."}}, ["path", "page"])]
 
 
+# For a model with a tiny context (LiteRT's, 4096 tokens): the list of all the files alone would not fit in it.
+SMALL_TOOLS = [
+    _fn("find_files", "Search the user's files and folders by name and by what is written in them.",
+        {"query": {"type": "string", "description": "One to three key words, e.g. 'gambas'."}}, ["query"]),
+    _fn("read_file", "Read one of the user's files (text or PDF), a part at a time.",
+        {"path": {"type": "string", "description": "Path given by find_files."},
+         "part": {"type": "integer", "description": "Default 1."}}, ["path"]),
+    _fn("write_file", "Save a new text file in the user's folder.",
+        {"path": {"type": "string", "description": "e.g. 'notas/lista.md'"}, "content": {"type": "string"}}, ["path", "content"]),
+]
+SMALL_PART = 3500   # characters of a file at a time
+SEARCHED = {".md", ".txt", ".csv", ".json", ".html", ".srt"}
+NOT_WORDS = set("archivo archivos carpeta carpetas fichero ficheros documento documentos file files folder folders busca buscar "
+                "los las del una uno que con por para sobre the and for about".split())
+
+
+def find_files(root, query):
+    """The files whose name or text has the words, best first, with a line of each."""
+    import re
+    words = [w for w in re.findall(r"\w+", _plain(str(query or ""))) if len(w) > 2 and w not in NOT_WORDS]
+    words = list(dict.fromkeys(re.sub(r"(?<=\w{3})e?s$", "", w) for w in words))   # gambas finds gamba too
+    found = []
+    for p in root.rglob("*"):
+        rel = _rel(root, p)
+        if not words or not p.is_file() or any(x.startswith(".") for x in Path(rel).parts):
+            continue
+        name, text = _plain(rel), ""
+        if p.suffix.lower() in SEARCHED and p.stat().st_size < 2_000_000:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        low = _plain(text)
+        hits = [w for w in words if w in name or w in low]
+        if hits:
+            at = next((low.index(w) for w in hits if w in low), None)
+            line = "" if at is None else ": …" + re.sub(r"\s+", " ", text[max(0, at - 30):at + 90]).strip() + "…"
+            found.append((len(hits), sum(w in name for w in words), sum(low.count(w) for w in words), rel, line))
+    if not found:
+        top = ", ".join(sorted(p.name + "/" for p in root.iterdir() if p.is_dir() and not p.name.startswith(".")))
+        return f"No file has those words. The folders are: {top}"
+    found.sort(key=lambda f: (-f[0], -f[1], -f[2], f[3]))
+    return "\n".join([f"{len(found)} files found" + ("; the best 12:" if len(found) > 12 else ":")]
+                     + [f"- {rel}{line if i < 6 else ''}" for i, (*_, rel, line) in enumerate(found[:12])]
+                     + ["(Tell the user which files there are. Only if the question needs what one says, read that one.)"])
+
+
+def _read_part(root, args):
+    p = _safe(root, args["path"])
+    if not p.is_file():   # a small model may leave out the folder
+        p = next((x for x in sorted(root.rglob("*")) if x.is_file() and x.name.lower() == p.name.lower()), p)
+    text = "\n\n".join(_pdf_pages(p)["pages"]) if p.suffix.lower() == ".pdf" else p.read_text(encoding="utf-8", errors="replace")
+    total = max(1, -(-len(text) // SMALL_PART))
+    n = min(max(1, int(args.get("part") or 1)), total)
+    return f"{_rel(root, p)}, part {n} of {total}:\n{text[(n - 1) * SMALL_PART:n * SMALL_PART]}\n(If the answer is here, answer now.)"
+
+
 def _safe(root, rel):
     rel = (rel or ".").strip()
     p = Path(rel).expanduser()
@@ -260,12 +314,18 @@ def fetch_pdf(root, url):
     return head + (text if len(text) <= MAX_READ else text[:MAX_READ] + f"\n… (truncated: {len(text)} characters in total)")
 
 
-def run(root, name, args):
-    """Run a tool and return the text the model will see."""
+def run(root, name, args, small=False):
+    """Run a tool and return the text the model will see. small: for SMALL_TOOLS."""
     root = Path(root or DEFAULT_ROOT).expanduser()
     root.mkdir(parents=True, exist_ok=True)
     root = root.resolve()
     try:
+        if name == "find_files":
+            return find_files(root, args.get("query"))
+        if small and name == "read_file":
+            return _read_part(root, args)
+        if small and name == "write_file" and _safe(root, args["path"]).exists():
+            return f"Error: '{args['path']}' already exists, and it was not changed. Choose another name."
         if name == "list_files":
             base = _safe(root, args.get("path"))
             if not base.is_dir():
