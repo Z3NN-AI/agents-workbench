@@ -91,7 +91,12 @@ You can also run it without the app bundle: `.venv/bin/python remote_chat.py` (a
 | Skills (configurable) | `~/Documents/oMLX Remote Chat/Skills` |
 | Translations | `~/Downloads` |
 
-Nothing is sent anywhere except to your oMLX server.
+With models on your oMLX server (or in Ollama or LM Studio on your own machines), your conversations stay on your computers. Data leaves them only when you use something that works outside:
+
+- **Cloud models** (Claude, ChatGPT, DeepSeek, Gemini, Apple's Private Cloud Compute, Ollama's cloud models): the conversation is sent to that provider.
+- **Web search, web pages, market data and videos**: the search, the address or the company name goes to the site that answers.
+- **Telegram bot**: your messages and the answers go through Telegram.
+- **MCP servers**: whatever each one you configure sends.
 
 ## Skills
 
