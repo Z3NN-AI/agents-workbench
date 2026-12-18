@@ -713,15 +713,21 @@ function loadGroups(run, list) {
   return ok;
 }
 
-// LiteRT's model: what fits. With 4096 tokens, a card or a chart, when the question names one (groups), takes the place of the web search.
+// LiteRT's model: what fits. The big one also gets the video tools and every group the question names; with 4096 tokens, only
+// a card or a chart, in place of the web search.
 function litertTools(p, groups) {
-  const made = [...(p.web && groups.includes('cards') ? S.cfg.card_tools || [] : []), ...(p.files && groups.includes('charts') ? S.cfg.chart_tools || [] : [])];
-  return [...(S.cfg.calc_tools || []), ...(p.web ? S.cfg.quote_tools || [] : []), ...(p.web && omlxUp() && (!made.length || isLitertBig(p.model)) ? WEB_TOOLS : []),
+  const big = isLitertBig(p.model);
+  const made = big ? groups.flatMap(g => groupTools(g, p)) : [...(p.web && groups.includes('cards') ? S.cfg.card_tools || [] : []), ...(p.files && groups.includes('charts') ? S.cfg.chart_tools || [] : [])];
+  return [...(S.cfg.calc_tools || []), ...(p.web ? S.cfg.quote_tools || [] : []), ...(p.web && omlxUp() && (!made.length || big) ? WEB_TOOLS : []), ...(p.web && big ? S.cfg.video_tools || [] : []),
     ...(p.files ? [...(S.cfg.small_file_tools || []), ...(S.cfg.browser ? S.cfg.show_tools || [] : [])] : []), ...made];
 }
 const litertResult = id => isLitertBig(id) ? 20000 : 4000;   // characters of the tool results of one round
 const LITERT_ROUNDS = 3;      // with tools; then it answers with what it has
 // Small models answer "I am only a language model, I have no access to your files" without trying the tools they have.
+const litertSkills = (p, tools) => ['do exact sums', p.web && 'get market quotes', tools.has('web_search') && 'search the web',
+  tools.has('video_download') && 'download videos and audio from a link, search YouTube and get transcripts', p.files && 'find and read the user\'s files and save notes',
+  p.web && 'make earnings cards', p.files && 'make charts',
+  ...(isLitertBig(p.model) ? groupsFor(p).filter(g => !['cards', 'charts', 'mine'].includes(g)).map(g => TOOL_GROUPS[g][1]) : [])].filter(Boolean).join('; ');
 function litertPrompt(p, groups = []) {
   const tools = toolNames(activeTools(p, groups));
   return [p.system, 'You are an assistant inside an app on the user\'s computer, and you act with your tools. Use them first, then answer from what they return.'
@@ -730,6 +736,9 @@ function litertPrompt(p, groups = []) {
       + 'something that is inside, call read_file with the best path (one file, not several) and answer with what it says.'
       + '\n- To save or write a note, list or text: call write_file at once, without searching first.' : '')
     + (tools.has('web_search') ? '\n- For news, prices or facts you are not sure of, call web_search.' : '')
+    + (tools.has('video_download') ? '\n- You CAN download videos, or only their audio, from a link of any site (YouTube, X, Instagram, TikTok…): call video_download '
+      + 'with the link at once, not fetch_url.' : '')
+    + `\n- If they ask whether you can do something, answer from this list, with no tools. You can: ${litertSkills(p, tools)}.`
     + '\nNever say that you are only a language model or that you have no access. If none of your tools can do it, say so in one sentence and '
     + 'suggest choosing a bigger model in the list.', dateNote(), 'Always answer in the language the user writes in'
     + ` (the app is in ${(S.cfg.languages || []).find(l => l.code === S.prefs.lang)?.name || 'English'}), also when a tool finds nothing.`].filter(Boolean).join('\n\n');

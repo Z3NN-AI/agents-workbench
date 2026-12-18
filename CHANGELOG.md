@@ -4,6 +4,11 @@ All notable changes to this project are listed here. Versions follow [semantic v
 
 ## [Unreleased]
 
+## [1.10.2] - 2026-12-18
+
+### Fixed
+- **LiteRT** answered that it could not download videos: it did not have the tools. With room for 32K tokens it now always has the video ones (download, search, transcripts) with Web on, and the rest (charts, cards, transcriptions, notebooks, images, animations…) when the message names them, like the other small models. It also knows what to answer when asked what it can do.
+
 ## [1.10.1] - 2026-12-18
 
 ### Changed
@@ -194,7 +199,8 @@ All notable changes to this project are listed here. Versions follow [semantic v
 
 First public release.
 
-[Unreleased]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.10.1...HEAD
+[Unreleased]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.10.2...HEAD
+[1.10.2]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.10.1...v1.10.2
 [1.10.1]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.10.0...v1.10.1
 [1.10.0]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.9.1...v1.10.0
 [1.9.1]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.9.0...v1.9.1

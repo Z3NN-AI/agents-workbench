@@ -57,7 +57,7 @@ import videos
 import workspace
 
 APP_NAME = "Agents Workbench"
-VERSION = "1.10.1"
+VERSION = "1.10.2"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 DATA = Path.home() / "Library" / "Application Support" / "oMLX Remote Chat"   # the app's first name: existing data stays put
