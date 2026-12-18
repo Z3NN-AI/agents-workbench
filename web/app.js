@@ -281,8 +281,9 @@ const isVideoTool = name => toolNames(S.cfg.video_tools).has(name) || toolNames(
 const isImageTool = name => toolNames(S.cfg.image_tools).has(name);
 const isFinanceTool = name => toolNames(S.cfg.quote_tools).has(name) || toolNames(S.cfg.history_tools).has(name);
 const isCalcTool = name => toolNames(S.cfg.calc_tools).has(name);
-// LiteRT's has 4096 tokens for everything: in the chat it gets its own short prompt and a few small tools.
+// LiteRT's is tiny, with 4096 tokens for everything or 32K (the big one): in the chat it gets its own short prompt and a few small tools.
 const isLitert = id => String(id || '').startsWith('@litert/');
+const isLitertBig = id => isLitert(id) && info(id).model_context_length > 4096;
 // Apple's models have a tiny context: as helpers they get two small tools and a two-line prompt.
 const isTiny = id => info(id).provider === 'apple' || String(id || '').startsWith('@apple/') || isLitert(id);
 const tinyDown = id => t(isLitert(id) ? 'model.litertDown' : 'model.appleDown');
@@ -712,13 +713,13 @@ function loadGroups(run, list) {
   return ok;
 }
 
-// LiteRT's model: what fits. A card or a chart, when the question names one (groups), takes the place of the web search.
+// LiteRT's model: what fits. With 4096 tokens, a card or a chart, when the question names one (groups), takes the place of the web search.
 function litertTools(p, groups) {
   const made = [...(p.web && groups.includes('cards') ? S.cfg.card_tools || [] : []), ...(p.files && groups.includes('charts') ? S.cfg.chart_tools || [] : [])];
-  return [...(S.cfg.calc_tools || []), ...(p.web ? S.cfg.quote_tools || [] : []), ...(p.web && omlxUp() && !made.length ? WEB_TOOLS : []),
+  return [...(S.cfg.calc_tools || []), ...(p.web ? S.cfg.quote_tools || [] : []), ...(p.web && omlxUp() && (!made.length || isLitertBig(p.model)) ? WEB_TOOLS : []),
     ...(p.files ? [...(S.cfg.small_file_tools || []), ...(S.cfg.browser ? S.cfg.show_tools || [] : [])] : []), ...made];
 }
-const LITERT_RESULT = 4000;   // characters of the tool results of one round
+const litertResult = id => isLitertBig(id) ? 20000 : 4000;   // characters of the tool results of one round
 const LITERT_ROUNDS = 3;      // with tools; then it answers with what it has
 // Small models answer "I am only a language model, I have no access to your files" without trying the tools they have.
 function litertPrompt(p, groups = []) {
@@ -1778,7 +1779,7 @@ async function compactChat(c, run, { focus = '', force = false, signal } = {}) {
         chunks[chunks.length - 1] += `${p}\n\n`;
       }
       let summary = mk._summary;
-      for (const chunk of isLitert(run.prefs.model) ? [] : chunks) {   // LiteRT's is slow to summarize and has no room: just left out
+      for (const chunk of isLitert(run.prefs.model) && !isLitertBig(run.prefs.model) ? [] : chunks) {   // no room in 4096 tokens to summarize: just left out
         summary = await quickAnswer(run.prefs.model, [{ role: 'system', content: `${SUMMARY_PROMPT}\nWrite it in ${lang}.` }, { role: 'user', content:
           `${summary ? `Previous handoff:\n${summary}\n\n` : ''}Conversation to add to the handoff:\n\n${chunk.trim()}`
           + (focus ? `\n\nThe user asks the handoff to keep especially in mind: ${focus}` : '') }], signal);
@@ -1888,7 +1889,7 @@ async function runTurn(c, prefs) {
       if (!m.tool_calls?.length || run.abort.signal.aborted) break;
       const results = await runCalls(m.tool_calls, run);
       if (isLitert(run.prefs.model)) for (const r of results) {
-        const max = Math.floor(LITERT_RESULT / results.length);
+        const max = Math.floor(litertResult(run.prefs.model) / results.length);
         if (r.content?.length > max) r.content = `${r.content.slice(0, max)}\n… (cut)`;
       }
       const used = (m._stats?.prompt_tokens || 0) + (m._stats?.completion_tokens || 0);
@@ -1954,7 +1955,7 @@ function isLoop(text) {
 }
 
 // LM Studio loads a model with the context set there, often a short one: say what to do instead of its technical error.
-const contextErr = (mi, msg) => mi.provider === 'litert' ? (/ContextLimitReached/.test(msg) ? t('err.litertContext')
+const contextErr = (mi, msg) => mi.provider === 'litert' ? (/ContextLimitReached/.test(msg) ? t('err.litertContext', { n: fmtNum(mi.model_context_length) })
   : /is not responding/.test(msg) ? t('model.litertDown') : msg) : mi.server && /context (size|length)/i.test(msg) ? t('err.serverContext', { name: S.cfg.providers[mi.provider].name }) : msg;
 
 async function streamOnce(c, run, tools) {
@@ -2155,7 +2156,7 @@ async function runTool(tc, run) {
     // Only run tools that were offered in this turn (a model may invent or remember other names); one of a group
     // that is not loaded yet loads its group.
     else if (!toolNames(run.tools).has(name) && !(run.groups && !run.prefs.coord && !run.tiny && groupOf(name, run.prefs) && loadGroups(run, [groupOf(name, run.prefs)]).length)) content = `Error: the tool ${name} is not available. Use only the tools you were given.`;
-    else if (isFileTool(name)) content = (await local('/files', { root: run.prefs.workspace, name, args, small: isLitert(run.prefs.model) })).result;
+    else if (isFileTool(name)) content = (await local('/files', { root: run.prefs.workspace, name, args, small: isLitert(run.prefs.model) ? litertResult(run.prefs.model) : 0 })).result;
     else if (isPluginTool(name)) content = (await local('/plugins/run', { name, root: run.prefs.workspace, args })).result;
     else if (name === 'look_pdf_page') {
       const r = await local('/pdf/look', { root: run.prefs.workspace, args });

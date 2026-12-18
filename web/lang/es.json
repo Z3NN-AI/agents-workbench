@@ -417,7 +417,7 @@
   "stats.out": "{n} de salida",
   "stats.thinking": "({n} pensando)",
   "stats.ttft": "{s} s al primer token",
-  "stream.loadingModel": "Cargando modelo… (la primera vez tarda alrededor de 1 minuto)",
+  "stream.loadingModel": "Cargando modelo… (la primera vez puede tardar varios minutos)",
   "stream.reading": "Leyendo el prompt… {done} / {total} tokens",
   "stream.waiting": "Esperando al modelo…",
   "slash.compact": "compactar",
@@ -597,7 +597,7 @@
   "err.loop": "El modelo se quedó repitiendo lo mismo en bucle y la app lo paró.",
   "err.empty": "El modelo ha terminado sin responder ni hacer nada. No es que haya acabado.",
   "err.rounds": "Se ha parado sin terminar: gastó las {n} rondas de herramientas que tiene un turno.",
-  "err.litertContext": "No cabe en los 4096 tokens de este modelo. Acorta el mensaje, empieza una conversación nueva o elige otro modelo.",
+  "err.litertContext": "No cabe en los {n} tokens de este modelo. Acorta el mensaje, empieza una conversación nueva o elige otro modelo.",
   "err.serverContext": "La conversación no cabe en el contexto de este modelo. Cárgalo en {name} con uno mayor (16384 o más).",
   "toast.stoppedBad": "Se ha parado sin terminar: {title}"
 }

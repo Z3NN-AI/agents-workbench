@@ -4,6 +4,11 @@ All notable changes to this project are listed here. Versions follow [semantic v
 
 ## [Unreleased]
 
+## [1.10.1] - 2026-12-18
+
+### Changed
+- **LiteRT**: Gemma 4 E2B now has room for 32K tokens instead of 4K. It reads whole files, keeps long conversations (the older part is summarized, not dropped) and uses about 1.3 GB of memory. The README installs this version; if you had the 4K one, run its last command and open the app again. The first time, macOS takes a few minutes to prepare it.
+
 ## [1.10.0] - 2026-12-18
 
 ### Added
@@ -189,7 +194,8 @@ All notable changes to this project are listed here. Versions follow [semantic v
 
 First public release.
 
-[Unreleased]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.10.0...HEAD
+[Unreleased]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.10.1...HEAD
+[1.10.1]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.10.0...v1.10.1
 [1.10.0]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.9.1...v1.10.0
 [1.9.1]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.9.0...v1.9.1
 [1.9.0]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.8.0...v1.9.0

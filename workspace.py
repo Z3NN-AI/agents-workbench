@@ -72,14 +72,14 @@ SMALL_TOOLS = [
     _fn("write_file", "Save a new text file in the user's folder.",
         {"path": {"type": "string", "description": "e.g. 'notas/lista.md'"}, "content": {"type": "string"}}, ["path", "content"]),
 ]
-SMALL_PART = 3500   # characters of a file at a time
 SEARCHED = {".md", ".txt", ".csv", ".json", ".html", ".srt"}
 NOT_WORDS = set("archivo archivos carpeta carpetas fichero ficheros documento documentos file files folder folders busca buscar "
                 "los las del una uno que con por para sobre the and for about".split())
 
 
-def find_files(root, query):
-    """The files whose name or text has the words, best first, with a line of each."""
+def find_files(root, query, size):
+    """The files whose name or text has the words, best first, with a line of each. The word that fewest files have
+    says the most ("dividendos Iberdrola"). size: characters of a part of read_file, to say which one to read."""
     import re
     words = [w for w in re.findall(r"\w+", _plain(str(query or ""))) if len(w) > 2 and w not in NOT_WORDS]
     words = list(dict.fromkeys(re.sub(r"(?<=\w{3})e?s$", "", w) for w in words))   # gambas finds gamba too
@@ -92,28 +92,32 @@ def find_files(root, query):
         if p.suffix.lower() in SEARCHED and p.stat().st_size < 2_000_000:
             text = p.read_text(encoding="utf-8", errors="replace")
         low = _plain(text)
-        hits = [w for w in words if w in name or w in low]
+        hits = {w: low.count(w) for w in words if w in name or w in low}
         if hits:
-            at = next((low.index(w) for w in hits if w in low), None)
-            line = "" if at is None else ": …" + re.sub(r"\s+", " ", text[max(0, at - 30):at + 90]).strip() + "…"
-            found.append((len(hits), sum(w in name for w in words), sum(low.count(w) for w in words), rel, line))
+            found.append((rel, name, text, low, hits))
     if not found:
         top = ", ".join(sorted(p.name + "/" for p in root.iterdir() if p.is_dir() and not p.name.startswith(".")))
         return f"No file has those words. The folders are: {top}"
-    found.sort(key=lambda f: (-f[0], -f[1], -f[2], f[3]))
-    return "\n".join([f"{len(found)} files found" + ("; the best 12:" if len(found) > 12 else ":")]
-                     + [f"- {rel}{line if i < 6 else ''}" for i, (*_, rel, line) in enumerate(found[:12])]
-                     + ["(Tell the user which files there are. Only if the question needs what one says, read that one.)"])
+    rare = sorted(words, key=lambda w: sum(w in f[4] for f in found) or len(found) + 1)   # a word no file has goes last
+    found.sort(key=lambda f: (-len(f[4]), [-(w in f[1]) for w in rare], [-f[4].get(w, 0) for w in rare], f[0]))
+    out = [f"{len(found)} files found" + ("; the best 12:" if len(found) > 12 else ":")]
+    for i, (rel, _, text, low, hits) in enumerate(found[:12]):
+        at = next((low.index(w) for w in rare if hits.get(w)), None)
+        part = f" (part {at // size + 1})" if at and at >= size else ""
+        line = "" if at is None or i >= 6 else ": …" + re.sub(r"\s+", " ", text[max(0, at - 30):at + 90]).strip() + "…"
+        out.append(f"- {rel}{part}{line}")
+    return "\n".join(out + ["(Tell the user which files there are. Only if the question needs what one says, read that one.)"])
 
 
-def _read_part(root, args):
+def _read_part(root, args, size):
+    """size: characters of a part."""
     p = _safe(root, args["path"])
     if not p.is_file():   # a small model may leave out the folder
         p = next((x for x in sorted(root.rglob("*")) if x.is_file() and x.name.lower() == p.name.lower()), p)
     text = "\n\n".join(_pdf_pages(p)["pages"]) if p.suffix.lower() == ".pdf" else p.read_text(encoding="utf-8", errors="replace")
-    total = max(1, -(-len(text) // SMALL_PART))
+    total = max(1, -(-len(text) // size))
     n = min(max(1, int(args.get("part") or 1)), total)
-    return f"{_rel(root, p)}, part {n} of {total}:\n{text[(n - 1) * SMALL_PART:n * SMALL_PART]}\n(If the answer is here, answer now.)"
+    return f"{_rel(root, p)}, part {n} of {total}:\n{text[(n - 1) * size:n * size]}\n(If the answer is here, answer now.)"
 
 
 def _safe(root, rel):
@@ -314,16 +318,16 @@ def fetch_pdf(root, url):
     return head + (text if len(text) <= MAX_READ else text[:MAX_READ] + f"\n… (truncated: {len(text)} characters in total)")
 
 
-def run(root, name, args, small=False):
-    """Run a tool and return the text the model will see. small: for SMALL_TOOLS."""
+def run(root, name, args, small=0):
+    """Run a tool and return the text the model will see. small: for SMALL_TOOLS, the characters that fit in a result."""
     root = Path(root or DEFAULT_ROOT).expanduser()
     root.mkdir(parents=True, exist_ok=True)
     root = root.resolve()
     try:
         if name == "find_files":
-            return find_files(root, args.get("query"))
+            return find_files(root, args.get("query"), int(small) - 300)
         if small and name == "read_file":
-            return _read_part(root, args)
+            return _read_part(root, args, int(small) - 300)
         if small and name == "write_file" and _safe(root, args["path"]).exists():
             return f"Error: '{args['path']}' already exists, and it was not changed. Choose another name."
         if name == "list_files":

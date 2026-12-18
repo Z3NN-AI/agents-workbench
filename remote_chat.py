@@ -57,7 +57,7 @@ import videos
 import workspace
 
 APP_NAME = "Agents Workbench"
-VERSION = "1.10.0"
+VERSION = "1.10.1"
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
 DATA = Path.home() / "Library" / "Application Support" / "oMLX Remote Chat"   # the app's first name: existing data stays put
@@ -109,7 +109,7 @@ def load_config():
     for p in providers.SERVERS:
         if cfg.get(f"{p}_url"):
             providers.PROVIDERS[p]["base"] = server_base(cfg[f"{p}_url"])
-    providers.PROVIDERS["litert"]["installed"] = litert_here()
+    providers.PROVIDERS["litert"]["installed"] = litert_here() and litert_model()
 
 
 def server_base(url):
@@ -158,6 +158,11 @@ def litert_here():
     return (LITERT_DIR / "venv/bin/litert-lm").exists() and server_base(cfg.get("litert_url") or LITERT_URL) == LITERT_URL
 
 
+def litert_model():
+    big = LITERT_DIR / "home/models" / providers.LITERT_BIG / "model.litertlm"
+    return providers.LITERT_BIG if big.exists() else providers.LITERT_MODEL
+
+
 def start_litert(warm=False):
     """Start LiteRT's server when its model is chosen or needed and it is not running. It holds ~2.3 GB, so it is
     closed with the app, however the app ends: the shell waits on a pipe that closes with it. warm: also load the
@@ -179,8 +184,8 @@ def start_litert(warm=False):
         elif not _litert:
             warm = False   # started by hand: it is the user's
     if warm:
-        httpx.post(f"{LITERT_URL}/v1/chat/completions", timeout=180,
-                   json={"model": providers.LITERT_MODEL, "messages": [{"role": "user", "content": "Say ok."}]})
+        httpx.post(f"{LITERT_URL}/v1/chat/completions", timeout=900,   # the very first time macOS prepares it for minutes
+                   json={"model": litert_model(), "messages": [{"role": "user", "content": "Say ok."}]})
 
 
 def _litert_up():
@@ -691,7 +696,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": bool(ok)})
         if path == "/local/files" and method == "POST":
             req = self.json_body()
-            return self.send_json({"result": workspace.run(req.get("root"), req.get("name"), req.get("args") or {}, bool(req.get("small")))})
+            return self.send_json({"result": workspace.run(req.get("root"), req.get("name"), req.get("args") or {}, req.get("small"))})
         if path.startswith("/local/skills"):
             return self.skills(method, path)
         if path == "/local/browser":

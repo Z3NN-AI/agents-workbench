@@ -38,7 +38,7 @@ PROVIDERS = {
 }
 SERVERS = ("ollama", "lmstudio", "litert")
 LITERT_MODEL = "gemma4-e2b"
-LITERT_CTX = 4096    # fixed: system prompt, tools, history and answer together
+LITERT_BIG = "gemma4-e2b-32k"   # the same model with room for 32K instead of 4K: used in its place when it is installed
 OLLAMA_CTX = 16384   # room for the app's tools and a conversation, and it still fits in a 16 GB Mac
 APPLE_LABELS = {"system": "Apple · on this Mac (system)", "pcc": "Apple · Private Cloud Compute (pcc)"}
 # Claude models that get the server-side refusal fallback (another model continues if one declines).
@@ -55,12 +55,12 @@ class ProviderError(Exception):
 
 # ---------- model lists ----------
 def list_models(provider, key, refresh=False):
+    if PROVIDERS[provider].get("installed"):   # LiteRT on this Mac: always listed, the app starts it when it is needed
+        return [_litert_entry(LITERT_MODEL, PROVIDERS[provider]["installed"])]
     if provider in SERVERS:   # never cached: models come and go, and the context depends on how they are loaded
         try:
             return _server_models(provider, PROVIDERS[provider]["base"])
         except httpx.TransportError:
-            if PROVIDERS[provider].get("installed"):   # LiteRT on this Mac: listed while closed, the app opens it
-                return [_litert_entry(LITERT_MODEL)]
             return []   # the program is closed: simply no models
     with _lock:
         hit = _models.get(provider)
@@ -83,8 +83,9 @@ def _entry(provider, name, label=None, vision=True, levels=(), context=None, max
             "model_context_length": context, "max_output": max_out}
 
 
-def _litert_entry(name):
-    return {**_entry("litert", name, vision=False, context=LITERT_CTX), "server": True}
+def _litert_entry(name, model=None):
+    """name: the one the UI keeps; model: the one that answers (the 32K one takes the place of the other)."""
+    return {**_entry("litert", name, vision=False, context=32768 if "32k" in (model or name) else 4096), "server": True}
 
 
 def _anthropic_models(key):
@@ -329,6 +330,7 @@ def chat(provider, key, body, write):
             req["reasoning_effort"] = "none" if effort == "off" else effort
     if provider == "litert":
         base += "/v1"
+        req["model"] = PROVIDERS[provider].get("installed") or model
     with httpx.Client(timeout=httpx.Timeout(30.0, read=900.0)) as c:
         with c.stream("POST", f"{base}/chat/completions", json=req, headers=_auth(provider, key)) as r:
             if r.status_code != 200:
