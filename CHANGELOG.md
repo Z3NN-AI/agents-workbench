@@ -4,8 +4,10 @@ All notable changes to this project are listed here. Versions follow [semantic v
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-18
+
 ### Added
-- **LiteRT (Gemma 4 E2B)**: a small local model for short tasks. If it is installed on this Mac (`~/litert-lm-ane`) there is nothing to set up: it is first in the model list, starts by itself when chosen and closes with the app. It works in the chat or as the helper of a coordinator. It has 4096 tokens in all, so it gets a short prompt and a few small tools: search the workspace files by name and content (`find_files`), read them a part at a time, save new ones (it cannot overwrite any) and open them; with Web on, web search and market quotes; and earnings cards and charts when the question names them. The app says when it is loading and when a message does not fit.
+- **LiteRT (Gemma 4 E2B)**: a small local model for short tasks, on macOS 27 and Apple silicon. The README says how to install it. If it is installed on this Mac (`~/litert-lm-ane`) there is nothing to set up: it is first in the model list, starts by itself when chosen and closes with the app. It works in the chat or as the helper of a coordinator. It has 4096 tokens in all, so it gets a short prompt and a few small tools: search the workspace files by name and content (`find_files`), read them a part at a time, save new ones (it cannot overwrite any) and open them; with Web on, web search and market quotes; and earnings cards and charts when the question names them. The app says when it is loading and when a message does not fit.
 
 ## [1.9.1] - 2026-12-17
 
@@ -187,7 +189,8 @@ All notable changes to this project are listed here. Versions follow [semantic v
 
 First public release.
 
-[Unreleased]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.9.1...HEAD
+[Unreleased]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.10.0...HEAD
+[1.10.0]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.9.1...v1.10.0
 [1.9.1]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.9.0...v1.9.1
 [1.9.0]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/Z3NN-AI/agents-workbench/compare/v1.7.0...v1.8.0
